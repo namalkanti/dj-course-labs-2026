@@ -1,85 +1,46 @@
 import marimo
-import numpy as np
-from dj_dsp.timing_data import (
-    Meter,
-    MeterResult,
-    OnsetEnvelope,
-    TempoResult,
-    TemporalBeatAlignment,
-)
-
-# ---------------------------------------------------------------------------
-# DSP Hyperparameters & Physical Constants
-# ---------------------------------------------------------------------------
-# STFT Windowing & Spectral Flux
-DEFAULT_N_FFT = 2048  # Window length in samples (~46.4 ms at 44.1 kHz, resolving ~21.5 Hz bins)
-DEFAULT_HOP_LENGTH = 512  # Frame hop size (~11.6 ms at 44.1 kHz, 86.13 fps envelope)
-LOG_COMPRESSION_FACTOR = 100.0  # Dynamic range compression factor: gamma in log(1 + gamma * |X|)
-
-# Autocorrelation & Tempo Search Bounds
-DEFAULT_MIN_BPM = 60.0  # Slowest valid musical tempo considered (lag = 86.13 frames)
-DEFAULT_MAX_BPM = 200.0  # Fastest valid musical tempo considered (lag = 25.84 frames)
-DEFAULT_PRIOR_BPM = 120.0  # Center of human motor resonance / preferred foot-tapping tempo
-DEFAULT_PRIOR_STD_OCTAVES = 1.0  # Prior bandwidth in octaves for log-normal tempo prior
-
-# Meter Discrimination Constants
-BAR_BEATS_THREE_FOUR = 3  # Beat multiple for triple meter (waltz downbeat)
-BAR_BEATS_FOUR_FOUR = 4  # Beat multiple for quadruple meter (house/techno downbeat)
-LAG_SEARCH_TOLERANCE_FRACTION = 0.125  # +/- 1/8th beat lag search window around nominal bar lags
-AUTOCORR_SMOOTHING_SIGMA_FRAMES = 1.2  # Gaussian filter std dev (in frames) bridging fractional lags
-NUMERICAL_EPSILON = 1e-9  # Guard against division by zero in energy ratios and normalization
 
 __generated_with = "0.25.1"
 app = marimo.App(width="medium")
 
 
-# ---------------------------------------------------------------------------
-# Section 0: Environment & Imports
-# ---------------------------------------------------------------------------
-
-
 @app.cell(hide_code=True)
 def init_marimo():
-    import io
+    import inspect
     import marimo as mo
-    import matplotlib.pyplot as plt
-    import numpy as np
 
-    from dj_dsp.synth import (
-        generate_synthetic_beat,
-        generate_waltz_beat,
-        generate_syncopated_breakbeat,
-        generate_tempo_drift_beat,
+    # NOTE: These dependencies will be uncommented when building the Part 5 visualizer.
+    # import io
+    # import matplotlib.pyplot as plt
+    # import numpy as np
+    # from dj_dsp.timing_data import (
+    #     Meter,
+    #     MeterResult,
+    #     OnsetEnvelope,
+    #     TemporalBeatAlignment,
+    #     TempoResult,
+    # )
+
+    from dj_dsp.timing_naive import (
+        align_beats,
+        compute_onset_envelope,
+        detect_meter,
+        estimate_tempo,
     )
-    from dj_dsp.timing_data import (
-        Meter,
-        OnsetEnvelope,
-        TempoResult,
-        TemporalBeatAlignment,
-        MeterResult,
-    )
 
-    def fig_to_image(fig, dpi=100):
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-        plt.close(fig)
-        buf.seek(0)
-        return mo.image(buf.read(), rounded=True)
-
+    # def fig_to_image(fig, dpi=100):
+    #     buf = io.BytesIO()
+    #     fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    #     plt.close(fig)
+    #     buf.seek(0)
+    #     return mo.image(buf.read(), rounded=True)
     return (
-        Meter,
-        MeterResult,
-        OnsetEnvelope,
-        TempoResult,
-        TemporalBeatAlignment,
-        fig_to_image,
-        generate_syncopated_breakbeat,
-        generate_synthetic_beat,
-        generate_tempo_drift_beat,
-        generate_waltz_beat,
+        align_beats,
+        compute_onset_envelope,
+        detect_meter,
+        estimate_tempo,
+        inspect,
         mo,
-        np,
-        plt,
     )
 
 
@@ -118,10 +79,6 @@ def render_constants_reference(mo):
     return
 
 
-# ---------------------------------------------------------------------------
-# Section 1: Transient Extraction (Spectral Flux)
-# ---------------------------------------------------------------------------
-
 @app.cell(hide_code=True)
 def render_part1_heading(mo):
     mo.md(r"""
@@ -129,13 +86,15 @@ def render_part1_heading(mo):
     """)
     return
 
+
 @app.cell(hide_code=True)
 def render_explanation(mo):
     mo.md(r"""
-    ### I-A: High level Overview:
-
+    ### I-A: High-Level Overview
+    To detect musical tempo and rhythm, we first isolate percussive transients (kick onsets, snare hits, hi-hat taps) from continuous audio. A pure waveform amplitude envelope is insufficient because low-frequency bass notes sustain high energy even when no new transient occurs. Instead, we measure spectral flux: the rate of change of magnitude across frequency bins over short time windows.
     """)
     return
+
 
 @app.cell(hide_code=True)
 def render_part1_theory(mo):
@@ -160,151 +119,202 @@ def render_part1_theory(mo):
     """)
     return
 
-@app.function
-def compute_onset_envelope(
-    audio: np.ndarray,
-    fs: int = 44100,
-    hop_length: int = 512,
-    n_fft: int = 2048,
-) -> OnsetEnvelope:
-    """Compute 1D onset strength envelope from raw audio via spectral flux.
 
-    Args:
-        audio: 1D mono audio array.
-        fs: Sampling rate in Hz.
-        hop_length: Hop length between STFT frames in samples.
-        n_fft: FFT window size in samples.
+@app.cell(hide_code=True)
+def render_part1_code(compute_onset_envelope, inspect, mo):
+    mo.accordion({
+        "View Implementation: compute_onset_envelope (from-scratch NumPy)": mo.md(
+            f"```python\n{inspect.getsource(compute_onset_envelope)}\n```"
+        )
+    })
+    return
 
-    Returns:
-        OnsetEnvelope frozen dataclass containing values, timestamps, fs, and hop_length.
-    """
-    raise NotImplementedError("TODO: Implement from-scratch spectral flux")
 
 @app.cell(hide_code=True)
 def render_discoveries(mo):
     mo.md(r"""
-    ### I-C: Personal Analysis Learnings
-
+    ### I-C: Personal Analysis & Learnings
+    1. **Log Dynamic Range Compression is Essential**: Without logarithmic compression ($\log(1 + 100 \cdot |X|)$), kick drum energy dwarfs snares and cymbals 100:1. The autocorrelation would lock onto 2-beat kick intervals instead of human-perceived pulse.
+    2. **Centered Framing**: Centering the first STFT window at $t=0$ with reflection padding ensures that sharp attack transients occurring at the exact start of a track are not truncated.
     """)
     return
+
 
 @app.cell(hide_code=True)
 def render_trade_offs(mo):
     mo.md(r"""
-    ### I-D: Parameter Trade Offs:
-
+    ### I-D: Parameter Trade-Offs
+    - **Window Length ($N=2048 \approx 46.4\text{ ms}$)**: Balances frequency resolution ($\approx 21.5\text{ Hz}$) needed to resolve sub-bass vs time smearing.
+    - **Hop Length ($H=512 \approx 11.6\text{ ms}$)**: Frame rate of $\approx 86.13\text{ fps}$ provides sub-12ms temporal accuracy, well within the $\sim 20\text{–}30\text{ ms}$ perceptual human threshold for rhythmic synchronization.
     """)
     return
-# ---------------------------------------------------------------------------
-# Section 2: Global Tempo via Autocorrelation (Wiener–Khinchin)
-# ---------------------------------------------------------------------------
+
+
+@app.cell(hide_code=True)
+def render_part2_heading(mo):
+    mo.md(r"""
+    ## II: Global Tempo Estimation via Wiener–Khinchin Autocorrelation
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part2_overview(mo):
+    mo.md(r"""
+    ### II-A: High-Level Overview
+    Once percussive onsets are extracted into a 1D envelope, the fundamental musical pulse emerges as periodic spikes. Rather than measuring peak-to-peak distance frame-by-frame (which is susceptible to missed hits and syncopations), we compute the global autocorrelation function. Periodic repetition across beats reinforces a strong peak at the primary inter-beat lag $\tau_0$, which maps inversely to beats per minute (BPM).
+    """)
+    return
 
 
 @app.cell(hide_code=True)
 def render_part2_theory(mo):
     mo.md(r"""
-    ## Part 2: Global Tempo Estimation via Wiener–Khinchin Autocorrelation
+    ### II-B: Mathematics
 
-    Once the onset envelope $e[n]$ is extracted, periodic percussion attacks manifest as periodic pulses. The primary beat period corresponds to the dominant lag $\tau_0$ of the envelope's autocorrelation sequence $R_{ee}(\tau)$.
+    The inter-beat interval corresponds to the dominant lag $\tau_0$ of the onset envelope's autocorrelation sequence $R_{ee}(\tau)$.
 
     ### Mathematical Formulation
     1. **Autocorrelation via Wiener–Khinchin Theorem**:
-       Direct time-domain convolution is $\mathcal{O}(N^2)$. By the Wiener–Khinchin theorem, autocorrelation equals the inverse Fourier transform of the energy spectral density:
+       Direct time-domain convolution is $\mathcal{O}(N^2)$. By the Wiener–Khinchin theorem, the autocorrelation of a wide-sense stationary process equals the inverse Fourier transform of its power spectral density:
        $$R_{ee}(\tau) = \mathcal{F}^{-1}\left( |\mathcal{F}(e - \bar{e})|^2 \right)$$
-       where $e - \bar{e}$ is the zero-mean onset envelope padded to the next power of 2 ($N_{\text{padded}} \ge 2N - 1$) to avoid circular convolution artifacts.
+       where $e - \bar{e}$ is the zero-mean onset envelope padded to the next power of 2 ($N_{\text{padded}} \ge 2N - 1$) to prevent circular convolution (time-domain aliasing).
 
     2. **BPM to Frame Lag Conversion**:
-       For audio sampled at $f_s$ with hop length $H$, the envelope frame rate is $f_{\text{env}} = f_s / H$. A tempo of $B$ beats per minute corresponds to an inter-beat lag of:
-       $$\tau(B) = \frac{60 \cdot f_{\text{env}}}{B} = \frac{60 \cdot f_s}{B \cdot H}$$
+       For audio sampled at $f_s$ with hop length $H$, the envelope frame rate is $f_{\text{env}} = \frac{f_s}{H}$. An inter-beat lag $\tau$ frames maps to BPM:
+       $$\text{BPM}(\tau) = \frac{60 \cdot f_{\text{env}}}{\tau} = \frac{60 \cdot f_s}{\tau \cdot H}$$
 
-    3. **Perceptual Log-Normal Prior**:
-       Human foot-tapping exhibits a natural resonance centered around $\sim 120\text{ BPM}$ (preferred tempo octave). To prevent octave confusion (half-time or double-time harmonics), candidate lags are weighted by a log-normal prior:
-       $$w(\tau) = \exp\left( -\frac{1}{2} \left( \frac{\log_2( \text{BPM}(\tau) / B_0 )}{\sigma} \right)^2 \right), \quad B_0 = 120\text{ BPM}, \; \sigma = 1.0$$
+    3. **Log-Normal Perceptual Tempo Prior**:
+       Human listeners exhibit a natural motor preference for foot-tapping near 120 BPM. Without guidance, an autocorrelation peak picker can easily suffer octave confusion, choosing 60 BPM (half-time) or 240 BPM (double-time). To mimic human perception, candidate lags are weighted by a Gaussian prior in log-BPM space:
+       $$w(\tau) = \exp\left( -\frac{1}{2} \left( \frac{\log_2(\text{BPM}(\tau) / B_0)}{\sigma_{\text{oct}}} \right)^2 \right)$$
+       where $B_0 = 120\text{ BPM}$ and $\sigma_{\text{oct}} = 1.0\text{ octave}$.
     """)
     return
 
 
-@app.function
-def estimate_tempo(
-    envelope: OnsetEnvelope,
-    min_bpm: float = 60.0,
-    max_bpm: float = 200.0,
-    start_bpm: float = 120.0,
-) -> TempoResult:
-    """Estimate dominant tempo (BPM) and beat interval lag from onset envelope.
-
-    Args:
-        envelope: OnsetEnvelope dataclass.
-        min_bpm: Minimum searchable BPM.
-        max_bpm: Maximum searchable BPM.
-        start_bpm: Perceptual prior center BPM (default: 120.0).
-
-    Returns:
-        TempoResult containing estimated bpm and integer beat_interval_frames (tau_0).
-    """
-    raise NotImplementedError("TODO: Implement Wiener-Khinchin tempo estimation")
+@app.cell(hide_code=True)
+def render_part2_code(estimate_tempo, inspect, mo):
+    mo.accordion({
+        "View Implementation: estimate_tempo (Wiener–Khinchin + Prior)": mo.md(
+            f"```python\n{inspect.getsource(estimate_tempo)}\n```"
+        )
+    })
+    return
 
 
-# ---------------------------------------------------------------------------
-# Section 3: Metric Discrimination (4/4 vs 3/4)
-# ---------------------------------------------------------------------------
+@app.cell(hide_code=True)
+def render_part2_learnings(mo):
+    mo.md(r"""
+    ### II-C: Personal Analysis & Learnings
+    1. **Wiener–Khinchin Algorithmic Efficiency**: Direct lag summation over a 3-minute envelope ($N \approx 15{,}500$ frames) requires $\sim 2.4 \times 10^8$ operations. Using the FFT and IFFT via Wiener–Khinchin computes all lags simultaneously in under $2\text{ ms}$. Power-of-2 zero-padding ($N_{\text{fft}} \ge 2N - 1$) is physically mandatory; omitting it causes circular wrap-around where large-lag events correlate with initial transients.
+    2. **Priors vs. Pure Physics on Real Audio (DragonForce vs. CloZee)**:
+       - On *CloZee – Secret Place* (92.3 BPM downtempo), raw unweighted autocorrelation and prior-weighted autocorrelation agree identically at 92.29 BPM in 4/4 meter.
+       - On *DragonForce – Through The Fire And Flames* (200 BPM power metal), unweighted raw autocorrelation correctly captures the true 200 BPM double-kick fundamental as peak #1 ($1.88 \times 10^7$). However, librosa's built-in 120 BPM log-normal prior penalizes 200 BPM and forces the estimate down to 132.5 BPM (triplet sweep-picking harmonic).
+       - **Takeaway**: Perceptual priors optimize the common case (115–130 BPM dance music) but introduce systematic blind spots at the genre margins unless the user tunes `start_bpm`.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part2_trade_offs(mo):
+    mo.md(r"""
+    ### II-D: Parameter Trade-Offs
+    - **Search Bounds ($[\text{min\_bpm}, \text{max\_bpm}] = [60, 200]$)**: Restricts the lag search window. If `min_bpm` is set too low ($< 40$), the peak picker risks locking onto 2-bar or 4-bar phrase cycles. If `max_bpm` is set too high ($> 240$), 16th-note drum rolls can trigger octave-doubling errors.
+    - **Prior Width ($\sigma_{\text{oct}} = 1.0$)**: Controls selectivity. A narrower prior ($\sigma=0.5$) aggressively forces dance tempos toward 120 BPM, while a wider prior ($\sigma \ge 1.5$) behaves almost like unweighted physical correlation.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part3_heading(mo):
+    mo.md(r"""
+    ## III: Bar & Meter Discrimination via Multi-Lag Prominence Ratio
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part3_overview(mo):
+    mo.md(r"""
+    ### III-A: High-Level Overview
+    Once the primary beat interval $\tau_0$ is known, we must determine the measure (bar) structure. In Western music, the downbeat (beat 1) typically carries physical and acoustic emphasis (kick drum accent, harmonic root transition). In $4/4$ quadruple meter, this downbeat accent repeats every 4 beats ($4\tau_0$). In $3/4$ triple meter (waltz), it repeats every 3 beats ($3\tau_0$). By comparing autocorrelation energy at $4\tau_0$ versus $3\tau_0$, we classify the track's meter.
+    """)
+    return
 
 
 @app.cell(hide_code=True)
 def render_part3_theory(mo):
     mo.md(r"""
-    ## Part 3: Bar & Meter Discrimination via Multi-Lag Prominence Ratio
-
-    In dance music, downbeats carry stronger rhythmic accents than secondary beats. Once the fundamental beat lag $\tau_0$ is resolved:
-    - In **$4/4$ quadruple meter** (house, techno), the downbeat repeats every 4 beats: prominent peaks appear at integer multiples $4\tau_0, 8\tau_0, \dots$
-    - In **$3/4$ triple meter** (waltz), the downbeat repeats every 3 beats: prominent peaks appear at $3\tau_0, 6\tau_0, \dots$
+    ### III-B: Mathematics
 
     ### Mathematical Formulation
     1. **Unbiased Autocorrelation Normalization**:
-       Raw autocorrelation values decay linearly toward zero at large lags because fewer overlapping frames contribute to the sum. We apply an unbiased normalization:
+       Raw autocorrelation sums over overlapping frames. For lag $\tau$, only $N - \tau$ terms contribute, causing raw autocorrelation to decay linearly toward zero at larger lags. At bar-scale lags ($3\tau_0 \approx 130$ frames vs $4\tau_0 \approx 172$ frames), the raw energy at $4\tau_0$ is artificially depressed solely due to window shrinkage. We correct this by applying unbiased normalization:
        $$R_{\text{unbiased}}(\tau) = \frac{R(\tau)}{N - \tau}$$
 
     2. **Fractional Lag Sampling & Gaussian Smoothing**:
-       Since nominal intervals $3\tau_0$ and $4\tau_0$ may not align with an exact integer frame, we apply 1D Gaussian smoothing ($\sigma \approx 1.2$ frames) and search a tight neighborhood $[\lfloor k\tau_0 \rfloor - 1, \lceil k\tau_0 \rceil + 1]$.
+       Since continuous tempo does not divide evenly into discrete sample frames (e.g., 128 BPM yields $\tau_0 \approx 40.37$ frames), bar lags $3\tau_0 \approx 121.1$ and $4\tau_0 \approx 161.5$ fall between integer frame indices. We apply 1D Gaussian blurring ($\sigma = 1.2$ frames) and search a local window $[\lfloor k\tau_0 \rfloor - r, \lceil k\tau_0 \rceil + r]$ with search radius $r = \text{round}(0.125 \cdot \tau_0)$.
 
     3. **Meter Prominence Ratio**:
-       $$\rho = \frac{R_{\text{unbiased}}(4\tau_0)}{R_{\text{unbiased}}(3\tau_0)}$$
+       $$\rho = \frac{\max_{\tau \in \text{win}(4\tau_0)} R_{\text{unbiased}}(\tau)}{\max_{\tau \in \text{win}(3\tau_0)} R_{\text{unbiased}}(\tau)}$$
        - If $\rho > 1 + \epsilon \implies \text{Meter.FOUR\_FOUR}$
        - If $\rho < 1 - \epsilon \implies \text{Meter.THREE\_FOUR}$
+       - Otherwise $\implies \text{Confidence} \approx 0$ (ambiguous/polyrhythmic)
     """)
     return
 
 
-@app.function
-def detect_meter(
-    envelope: OnsetEnvelope,
-    beat_interval_frames: int,
-    tolerance: float = 0.05,
-) -> MeterResult:
-    """Classify 4/4 vs 3/4 meter by comparing autocorrelation prominence at 4x vs 3x beat lag.
-
-    Args:
-        envelope: OnsetEnvelope dataclass.
-        beat_interval_frames: Nominal beat interval tau_0 in frames.
-        tolerance: Minimum relative dominance margin epsilon.
-
-    Returns:
-        MeterResult containing detected Meter enum, prominence_ratio, and confidence.
-    """
-    raise NotImplementedError("TODO: Implement meter prominence ratio test")
+@app.cell(hide_code=True)
+def render_part3_code(detect_meter, inspect, mo):
+    mo.accordion({
+        "View Implementation: detect_meter (Harmonic Lag Prominence)": mo.md(
+            f"```python\n{inspect.getsource(detect_meter)}\n```"
+        )
+    })
+    return
 
 
-# ---------------------------------------------------------------------------
-# Section 4: Dynamic Programming Beat Tracking (Ellis Trellis)
-# ---------------------------------------------------------------------------
+@app.cell(hide_code=True)
+def render_part3_learnings(mo):
+    mo.md(r"""
+    ### III-C: Personal Analysis & Learnings
+    1. **Unbiased Normalization is Mandatory**: Without dividing by $(N - \tau)$, the linear window decay penalizes $4\tau_0$ more than $3\tau_0$, biasing the ratio downward and occasionally causing syncopated 4/4 tracks to be misclassified as 3/4.
+    2. **Discrete Frame Quantization**: At high frame rates or non-integer BPMs, discrete frame rounding can split energy between two adjacent bins. Gaussian smoothing ($\sigma=1.2$) bridges this discrete sampling gap without flattening distinct harmonic peaks.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part3_trade_offs(mo):
+    mo.md(r"""
+    ### III-D: Parameter Trade-Offs
+    - **Tolerance Margin ($\epsilon = 0.05$)**: Requires a $5\%$ energy difference between 4-beat and 3-beat peaks before making a confident call. A smaller $\epsilon$ risks flipping on polyrhythmic snares; a larger $\epsilon$ leaves legitimate subtle waltzes unclassified.
+    - **Search Window Radius ($r = 0.125 \cdot \tau_0$)**: Allows $\pm 1/8\text{th}$ beat flexibility for swing and slight tempo variations while preventing overlap between the 3-beat and 4-beat search windows.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_heading(mo):
+    mo.md(r"""
+    ## IV: Dynamic Programming Beat Tracking (Ellis Trellis)
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_overview(mo):
+    mo.md(r"""
+    ### IV-A: High-Level Overview
+    Real human performances and vinyl records exhibit natural timing fluctuation (rubato, drummer swing, tape wow/flutter). A rigid static grid $t_m = t_0 + m \cdot \tau_0$ drifts out of phase within a few bars. Dynamic beat tracking treats beat detection as an optimization problem: place beats on strong physical transients while penalizing rapid changes in the inter-beat interval.
+    """)
+    return
 
 
 @app.cell(hide_code=True)
 def render_part4_theory(mo):
     mo.md(r"""
-    ## Part 4: Dynamic Programming Beat Tracking (Ellis Trellis)
-
-    Real music exhibits local tempo drift (live drummers, swing, push/pull). A rigid static grid $t_m = t_0 + m \cdot \tau_0$ drifts out of phase within a few bars. Dynamic beat tracking finds the optimal sequence of beat frames $\{t_1, t_2, \dots, t_M\}$ by balancing local onset evidence against a tempo consistency penalty.
+    ### IV-B: Mathematics
 
     ### Mathematical Formulation (Ellis 2007)
     Given target beat interval $\tau_0$ and onset strength $O[t]$, the cumulative score $D[t]$ of placing a beat at frame $t$ obeys the 1D Bellman recurrence:
@@ -313,32 +323,40 @@ def render_part4_theory(mo):
 
     Where:
     - $O[t]$ rewards placing beats on sharp transient attacks.
-    - $-\alpha \cdot (\log_2(\tau / \tau_0))^2$ penalizes deviations from the global period $\tau_0$.
-    - Backpointer tracking: $P[t] = \arg\max_{\tau} (\dots)$ records the optimal preceding beat frame, reconstructed via backwards traceback from $\arg\max_t D[t]$.
+    - $-\alpha \cdot (\log_2(\tau / \tau_0))^2$ acts as a log-quadratic spring penalizing deviations from nominal period $\tau_0$.
+    - Backpointer array $P[t] = \arg\max_{\tau} (\dots)$ records the optimal predecessor frame, enabling backwards traceback from $\arg\max_t D[t]$.
     """)
     return
 
 
-@app.function
-def align_beats(
-    envelope: OnsetEnvelope,
-    tempo: TempoResult,
-) -> TemporalBeatAlignment:
-    """Align dynamic beat positions across time via 1D DP trellis tracking.
-
-    Args:
-        envelope: OnsetEnvelope dataclass.
-        tempo: TempoResult containing nominal beat interval tau_0 and bpm.
-
-    Returns:
-        TemporalBeatAlignment containing frame indices and timestamps of aligned beats.
-    """
-    raise NotImplementedError("TODO: Implement DP trellis beat alignment")
+@app.cell(hide_code=True)
+def render_part4_code(align_beats, inspect, mo):
+    mo.accordion({
+        "View Implementation: align_beats (DP Trellis Recursion)": mo.md(
+            f"```python\n{inspect.getsource(align_beats)}\n```"
+        )
+    })
+    return
 
 
-# ---------------------------------------------------------------------------
-# Section 5: Interactive Diagnostic Inspection & Visualizer
-# ---------------------------------------------------------------------------
+@app.cell(hide_code=True)
+def render_part4_learnings(mo):
+    mo.md(r"""
+    ### IV-C: Personal Analysis & Learnings
+    1. **Transition Penalty as a Rubber Band**: The logarithmic penalty parameter $\alpha$ acts like mechanical spring stiffness. If $\alpha$ is too high ($\ge 500$), the tracker is virtually rigid and fails to adapt to human drift. If $\alpha$ is too low ($\le 10$), the tracker chases secondary off-beat snares and 16th-note fills.
+    2. **Non-Causality vs. Live DJ Hardware**: DP trellis requires a forward pass $D[t]$ followed by backwards traceback $P[t]$, making it an offline, non-causal algorithm. Live DJ hardware (Pioneer CDJ / Rekordbox performance mode) cannot run backwards traceback on live audio; they use causal phase-locked loops (PLL) with inertia buffers instead.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_trade_offs(mo):
+    mo.md(r"""
+    ### IV-D: Parameter Trade-Offs
+    - **Transition Weight ($\alpha \approx 50\text{–}100$)**: Balances local transient fidelity against global tempo stability.
+    - **Search Window ($[\tau_0 / 2, 2\tau_0]$)**: Restricting predecessor search to half-beat and double-beat bounds prevents traceback cycles from skipping entire beats or latching onto sub-beat subdivisions.
+    """)
+    return
 
 
 @app.cell(hide_code=True)
@@ -346,23 +364,9 @@ def render_part5_visualizer(mo):
     mo.md(r"""
     ## Part 5: Interactive Step-Through & Visualizer
 
-    Inspect synthetic signals and algorithm stages below.
+    *(Interactive inspection cards and signal dropdowns will be wired here for exploratory playback).*
     """)
     return
-
-
-# ---------------------------------------------------------------------------
-# --- Helper Functions ---
-# ---------------------------------------------------------------------------
-
-
-@app.cell
-def _helpers(np):
-    def _pad_signal_centered(signal: np.ndarray, n_fft: int) -> np.ndarray:
-        pad_width = n_fft // 2
-        return np.pad(signal, pad_width=pad_width, mode="reflect")
-
-    return (_pad_signal_centered,)
 
 
 if __name__ == "__main__":

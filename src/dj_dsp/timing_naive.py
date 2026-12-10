@@ -10,11 +10,10 @@ Implements the TimingBackend protocol using first-principles DSP math:
 import numpy as np
 
 from dj_dsp.timing_data import (
-    Meter,
     MeterResult,
     OnsetEnvelope,
-    TempoResult,
     TemporalBeatAlignment,
+    TempoResult,
     TimingBackend,
 )
 from dj_dsp.utils import (
@@ -74,9 +73,9 @@ def estimate_tempo(
     to mimic human tapping preference and resolve octave confusion (half-time/double-time).
     """
     autocorr = _autocorrelate_wiener_khinchin(onset_env.values)
-    min_lag, max_lag = bpm_range_to_lag_bounds(min_bpm, max_bpm, onset_env.frame_rate)
+    lag_bounds = bpm_range_to_lag_bounds(min_bpm, max_bpm, onset_env.frame_rate)
     peak_lag = _find_dominant_lag_with_prior(
-        autocorr, min_lag, max_lag, onset_env.frame_rate
+        autocorr, lag_bounds, onset_env.frame_rate
     )
     bpm = lag_frames_to_bpm(peak_lag, onset_env.frame_rate)
 
@@ -108,7 +107,6 @@ def detect_meter(
         beat_interval_frames=tau_0,
     )
 
-
 NAIVE_BACKEND = TimingBackend(
     name="naive",
     compute_onset_envelope=compute_onset_envelope,
@@ -116,7 +114,6 @@ NAIVE_BACKEND = TimingBackend(
     align_beats=align_beats,
     detect_meter=detect_meter,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helper Functions
@@ -176,13 +173,13 @@ def _autocorrelate_wiener_khinchin(signal: np.ndarray) -> np.ndarray:
 
 def _find_dominant_lag_with_prior(
     autocorr: np.ndarray,
-    min_lag: int,
-    max_lag: int,
+    lag_bounds: tuple[int, int],
     frame_rate: float,
     prior_bpm: float = DEFAULT_PRIOR_BPM,
     prior_std_octaves: float = DEFAULT_PRIOR_STD_OCTAVES,
 ) -> int:
     """Find dominant lag weighted by log-normal human tapping tempo prior."""
+    min_lag, max_lag = lag_bounds
     bounded_min_lag = max(1, min_lag)
     bounded_max_lag = min(len(autocorr) - 1, max_lag)
     if bounded_min_lag >= bounded_max_lag:
