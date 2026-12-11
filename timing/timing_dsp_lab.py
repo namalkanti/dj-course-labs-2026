@@ -17,6 +17,11 @@ def init_marimo():
         TempoResult,
     )
     from dj_dsp.utils import (
+        BAR_BEATS_FOUR_FOUR,
+        BAR_BEATS_THREE_FOUR,
+        DEFAULT_LAG_TOLERANCE_FRACTION,
+        DEFAULT_SMOOTHING_SIGMA_FRAMES,
+        NUMERICAL_EPSILON,
         bpm_range_to_lag_bounds,
         classify_meter_from_autocorr,
         frames_to_times,
@@ -33,14 +38,19 @@ def init_marimo():
     LOG_COMPRESSION_FACTOR = 100.0
 
     return (
+        BAR_BEATS_FOUR_FOUR,
+        BAR_BEATS_THREE_FOUR,
         DEFAULT_HOP_LENGTH,
+        DEFAULT_LAG_TOLERANCE_FRACTION,
         DEFAULT_MAX_BPM,
         DEFAULT_MIN_BPM,
         DEFAULT_N_FFT,
         DEFAULT_PRIOR_BPM,
         DEFAULT_PRIOR_STD_OCTAVES,
+        DEFAULT_SMOOTHING_SIGMA_FRAMES,
         LOG_COMPRESSION_FACTOR,
         MeterResult,
+        NUMERICAL_EPSILON,
         OnsetEnvelope,
         TemporalBeatAlignment,
         TempoResult,
@@ -65,26 +75,40 @@ def render_header(mo):
 
 
 @app.cell(hide_code=True)
-def render_constants_reference(mo):
-    mo.md(r"""
+def render_constants_reference(
+    BAR_BEATS_FOUR_FOUR,
+    BAR_BEATS_THREE_FOUR,
+    DEFAULT_HOP_LENGTH,
+    DEFAULT_LAG_TOLERANCE_FRACTION,
+    DEFAULT_MAX_BPM,
+    DEFAULT_MIN_BPM,
+    DEFAULT_N_FFT,
+    DEFAULT_PRIOR_BPM,
+    DEFAULT_PRIOR_STD_OCTAVES,
+    DEFAULT_SMOOTHING_SIGMA_FRAMES,
+    LOG_COMPRESSION_FACTOR,
+    NUMERICAL_EPSILON,
+    mo,
+):
+    mo.md(rf"""
     ### Named Constants & Physical Parameters
 
     In digital audio signal processing, algorithms are highly sensitive to windowing and temporal resolution trade-offs. The parameters hoisted at the top of this module reflect specific physical and perceptual choices:
 
     | Constant | Value | Physical & DSP Significance |
     | :--- | :--- | :--- |
-    | `DEFAULT_N_FFT` | `2048` | Window length in audio samples ($\approx 46.4\text{ ms}$ at $44.1\text{ kHz}$). Yields a frequency bin resolution of $\Delta f = \frac{f_s}{N} \approx 21.5\text{ Hz}$, resolving bass harmonics. |
-    | `DEFAULT_HOP_LENGTH` | `512` | Frame step ($\approx 11.6\text{ ms}$ at $44.1\text{ kHz}$), yielding an envelope frame rate of $f_{\text{env}} = \frac{f_s}{H} \approx 86.13\text{ fps}$. Sufficiently fast to resolve $1/16\text{th}$-note transients. |
-    | `LOG_COMPRESSION_FACTOR` | `100.0` | Multiplier $\gamma$ in $\log(1 + \gamma \cdot \|X\|)$. Compresses linear acoustic power so high-energy bass kicks do not drown out midrange snares and high-frequency cymbal attacks. |
-    | `DEFAULT_MIN_BPM` | `60.0` | Minimum plausible musical tempo ($1.0\text{ Hz}$ or $86.13\text{ frames}$ period). Bounds the autocorrelation search to prevent low-frequency drift artifacts. |
-    | `DEFAULT_MAX_BPM` | `200.0` | Maximum plausible musical tempo ($3.33\text{ Hz}$ or $25.84\text{ frames}$ period). Avoids capturing fast instrument vibratos or sub-beat rolls. |
-    | `DEFAULT_PRIOR_BPM` | `120.0` | Perceptual resonance center $B_0$ (human motor preference for foot tapping). Breaks octave ambiguities (halftime vs doubletime). |
-    | `DEFAULT_PRIOR_STD_OCTAVES` | `1.0` | Standard deviation $\sigma$ of the log-normal tempo prior. One octave width smoothly penalizes $<60\text{ BPM}$ and $>240\text{ BPM}$. |
-    | `BAR_BEATS_THREE_FOUR` | `3` | Number of quarter notes per measure in triple meter ($3/4$ waltz downbeat lag at $3\tau_0$). |
-    | `BAR_BEATS_FOUR_FOUR` | `4` | Number of quarter notes per measure in standard dance music ($4/4$ downbeat lag at $4\tau_0$). |
-    | `LAG_SEARCH_TOLERANCE_FRACTION`| `0.125`| $\pm 1/8\text{th}$ beat search window ($\pm 0.125 \cdot \tau_0$) around nominal bar lags to account for fractional frame rounding and swing. |
-    | `AUTOCORR_SMOOTHING_SIGMA_FRAMES` | `1.2` | Standard deviation of 1D Gaussian kernel applied across autocorrelation lags, smoothing discrete frame quantization across peaks. |
-    | `NUMERICAL_EPSILON` | `1e-9` | Guard constant preventing division-by-zero errors in energy ratios and normalization denominators. |
+    | `DEFAULT_N_FFT` | `{DEFAULT_N_FFT}` | Window length in audio samples ($\approx 46.4\text{{ ms}}$ at $44.1\text{{ kHz}}$). Yields a frequency bin resolution of $\Delta f = \frac{{f_s}}{{N}} \approx 21.5\text{{ Hz}}$, resolving bass harmonics. |
+    | `DEFAULT_HOP_LENGTH` | `{DEFAULT_HOP_LENGTH}` | Frame step ($\approx 11.6\text{{ ms}}$ at $44.1\text{{ kHz}}$), yielding an envelope frame rate of $f_{{\text{{env}}}} = \frac{{f_s}}{{H}} \approx 86.13\text{{ fps}}$. Sufficiently fast to resolve $1/16\text{{th}}$-note transients. |
+    | `LOG_COMPRESSION_FACTOR` | `{LOG_COMPRESSION_FACTOR}` | Multiplier $\gamma$ in $\log(1 + \gamma \cdot \|X\|)$. Compresses linear acoustic power so high-energy bass kicks do not drown out midrange snares and high-frequency cymbal attacks. |
+    | `DEFAULT_MIN_BPM` | `{DEFAULT_MIN_BPM}` | Minimum plausible musical tempo ($1.0\text{{ Hz}}$ or $86.13\text{{ frames}}$ period). Bounds the autocorrelation search to prevent low-frequency drift artifacts. |
+    | `DEFAULT_MAX_BPM` | `{DEFAULT_MAX_BPM}` | Maximum plausible musical tempo ($3.33\text{{ Hz}}$ or $25.84\text{{ frames}}$ period). Avoids capturing fast instrument vibratos or sub-beat rolls. |
+    | `DEFAULT_PRIOR_BPM` | `{DEFAULT_PRIOR_BPM}` | Perceptual resonance center $B_0$ (human motor preference for foot tapping). Breaks octave ambiguities (halftime vs doubletime). |
+    | `DEFAULT_PRIOR_STD_OCTAVES` | `{DEFAULT_PRIOR_STD_OCTAVES}` | Standard deviation $\sigma$ of the log-normal tempo prior. One octave width smoothly penalizes $<60\text{{ BPM}}$ and $>240\text{{ BPM}}$. |
+    | `BAR_BEATS_THREE_FOUR` | `{BAR_BEATS_THREE_FOUR}` | Number of quarter notes per measure in triple meter ($3/4$ waltz downbeat lag at $3\tau_0$). |
+    | `BAR_BEATS_FOUR_FOUR` | `{BAR_BEATS_FOUR_FOUR}` | Number of quarter notes per measure in standard dance music ($4/4$ downbeat lag at $4\tau_0$). |
+    | `DEFAULT_LAG_TOLERANCE_FRACTION`| `{DEFAULT_LAG_TOLERANCE_FRACTION}`| Search window fraction ($\pm {DEFAULT_LAG_TOLERANCE_FRACTION} \cdot \tau_0$) around nominal bar lags to account for fractional frame rounding and swing. |
+    | `DEFAULT_SMOOTHING_SIGMA_FRAMES` | `{DEFAULT_SMOOTHING_SIGMA_FRAMES}` | Standard deviation of 1D Gaussian kernel applied across autocorrelation lags, smoothing discrete frame quantization across peaks. |
+    | `NUMERICAL_EPSILON` | `{NUMERICAL_EPSILON}` | Guard constant preventing division-by-zero errors in energy ratios and normalization denominators. |
     """)
     return
 

@@ -1,6 +1,11 @@
 """Shared utilities for digital signal processing and Marimo labs."""
 
 from dj_dsp.utils.dsp import (
+    BAR_BEATS_FOUR_FOUR,
+    BAR_BEATS_THREE_FOUR,
+    DEFAULT_LAG_TOLERANCE_FRACTION,
+    DEFAULT_SMOOTHING_SIGMA_FRAMES,
+    NUMERICAL_EPSILON,
     bpm_range_to_lag_bounds,
     bpm_to_lag_frames,
     calculate_normalized_ratio_confidence,
@@ -15,6 +20,11 @@ from dj_dsp.utils.dsp import (
 from dj_dsp.utils.lab import fig_to_image, parse_audio_upload
 
 __all__ = [
+    "BAR_BEATS_FOUR_FOUR",
+    "BAR_BEATS_THREE_FOUR",
+    "DEFAULT_LAG_TOLERANCE_FRACTION",
+    "DEFAULT_SMOOTHING_SIGMA_FRAMES",
+    "NUMERICAL_EPSILON",
     "bpm_range_to_lag_bounds",
     "bpm_to_lag_frames",
     "calculate_normalized_ratio_confidence",
