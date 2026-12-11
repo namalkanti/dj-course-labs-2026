@@ -45,3 +45,7 @@ extend-select = ["B", "PLR"]
 # Marimo notebooks: ignore unused display expressions, bare returns, import order, and DAG argument injection
 "{quality,timing}/*.py" = ["B018", "PLR1711", "I001", "PLR0913", "PLR0917"]
 
+[tool.pyright]
+extraPaths = ["."]
+
+

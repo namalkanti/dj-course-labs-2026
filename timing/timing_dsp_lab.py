@@ -1,3 +1,4 @@
+# pyright: reportInvalidTypeForm=false
 import marimo
 
 __generated_with = "0.25.1"
@@ -6,41 +7,50 @@ app = marimo.App(width="medium")
 
 @app.cell(hide_code=True)
 def init_marimo():
-    import inspect
     import marimo as mo
+    import numpy as np
 
-    # NOTE: These dependencies will be uncommented when building the Part 5 visualizer.
-    # import io
-    # import matplotlib.pyplot as plt
-    # import numpy as np
-    # from dj_dsp.timing_data import (
-    #     Meter,
-    #     MeterResult,
-    #     OnsetEnvelope,
-    #     TemporalBeatAlignment,
-    #     TempoResult,
-    # )
-
-    from dj_dsp.timing_naive import (
-        align_beats,
-        compute_onset_envelope,
-        detect_meter,
-        estimate_tempo,
+    from dj_dsp.timing_data import (
+        MeterResult,
+        OnsetEnvelope,
+        TemporalBeatAlignment,
+        TempoResult,
+    )
+    from dj_dsp.utils import (
+        bpm_range_to_lag_bounds,
+        classify_meter_from_autocorr,
+        frames_to_times,
+        lag_frames_to_bpm,
+        log_compression,
     )
 
-    # def fig_to_image(fig, dpi=100):
-    #     buf = io.BytesIO()
-    #     fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-    #     plt.close(fig)
-    #     buf.seek(0)
-    #     return mo.image(buf.read(), rounded=True)
+    DEFAULT_N_FFT = 2048
+    DEFAULT_HOP_LENGTH = 512
+    DEFAULT_MIN_BPM = 60.0
+    DEFAULT_MAX_BPM = 200.0
+    DEFAULT_PRIOR_BPM = 120.0
+    DEFAULT_PRIOR_STD_OCTAVES = 1.0
+    LOG_COMPRESSION_FACTOR = 100.0
+
     return (
-        align_beats,
-        compute_onset_envelope,
-        detect_meter,
-        estimate_tempo,
-        inspect,
+        DEFAULT_HOP_LENGTH,
+        DEFAULT_MAX_BPM,
+        DEFAULT_MIN_BPM,
+        DEFAULT_N_FFT,
+        DEFAULT_PRIOR_BPM,
+        DEFAULT_PRIOR_STD_OCTAVES,
+        LOG_COMPRESSION_FACTOR,
+        MeterResult,
+        OnsetEnvelope,
+        TemporalBeatAlignment,
+        TempoResult,
+        bpm_range_to_lag_bounds,
+        classify_meter_from_autocorr,
+        frames_to_times,
+        lag_frames_to_bpm,
+        log_compression,
         mo,
+        np,
     )
 
 
@@ -88,7 +98,7 @@ def render_part1_heading(mo):
 
 
 @app.cell(hide_code=True)
-def render_explanation(mo):
+def render_part1_overview(mo):
     mo.md(r"""
     ### I-A: High-Level Overview
     To detect musical tempo and rhythm, we first isolate percussive transients (kick onsets, snare hits, hi-hat taps) from continuous audio. A pure waveform amplitude envelope is insufficient because low-frequency bass notes sustain high energy even when no new transient occurs. Instead, we measure spectral flux: the rate of change of magnitude across frequency bins over short time windows.
@@ -120,18 +130,44 @@ def render_part1_theory(mo):
     return
 
 
-@app.cell(hide_code=True)
-def render_part1_code(compute_onset_envelope, inspect, mo):
-    mo.accordion({
-        "View Implementation: compute_onset_envelope (from-scratch NumPy)": mo.md(
-            f"```python\n{inspect.getsource(compute_onset_envelope)}\n```"
+@app.cell
+def _(
+    DEFAULT_HOP_LENGTH,
+    DEFAULT_N_FFT,
+    OnsetEnvelope,
+    compute_halfwave_rectified_flux,
+    compute_magnitude_spectrogram,
+    frames_to_times,
+    np,
+    pad_signal_centered,
+    segment_stft_windows,
+):
+    def compute_onset_envelope(
+        audio: np.ndarray,
+        fs: int,
+        hop_length: int = DEFAULT_HOP_LENGTH,
+    ) -> OnsetEnvelope:
+        """Compute 1D onset strength envelope from scratch via STFT spectral flux."""
+        padded = pad_signal_centered(audio, n_fft=DEFAULT_N_FFT)
+        frames = segment_stft_windows(
+            padded, frame_length=DEFAULT_N_FFT, hop_length=hop_length
         )
-    })
-    return
+        mag_spec = compute_magnitude_spectrogram(frames, n_fft=DEFAULT_N_FFT)
+        flux = compute_halfwave_rectified_flux(mag_spec)
+        times = frames_to_times(len(flux), hop_length=hop_length, fs=fs)
+
+        return OnsetEnvelope(
+            values=flux.astype(np.float64),
+            times=times.astype(np.float64),
+            fs=fs,
+            hop_length=hop_length,
+        )
+
+    return (compute_onset_envelope,)
 
 
 @app.cell(hide_code=True)
-def render_discoveries(mo):
+def render_part1_learnings(mo):
     mo.md(r"""
     ### I-C: Personal Analysis & Learnings
     1. **Log Dynamic Range Compression is Essential**: Without logarithmic compression ($\log(1 + 100 \cdot |X|)$), kick drum energy dwarfs snares and cymbals 100:1. The autocorrelation would lock onto 2-beat kick intervals instead of human-perceived pulse.
@@ -141,7 +177,7 @@ def render_discoveries(mo):
 
 
 @app.cell(hide_code=True)
-def render_trade_offs(mo):
+def render_part1_trade_offs(mo):
     mo.md(r"""
     ### I-D: Parameter Trade-Offs
     - **Window Length ($N=2048 \approx 46.4\text{ ms}$)**: Balances frequency resolution ($\approx 21.5\text{ Hz}$) needed to resolve sub-bass vs time smearing.
@@ -192,14 +228,33 @@ def render_part2_theory(mo):
     return
 
 
-@app.cell(hide_code=True)
-def render_part2_code(estimate_tempo, inspect, mo):
-    mo.accordion({
-        "View Implementation: estimate_tempo (Wiener–Khinchin + Prior)": mo.md(
-            f"```python\n{inspect.getsource(estimate_tempo)}\n```"
+@app.cell
+def _(
+    DEFAULT_MAX_BPM,
+    DEFAULT_MIN_BPM,
+    OnsetEnvelope,
+    TempoResult,
+    autocorrelate_wiener_khinchin,
+    bpm_range_to_lag_bounds,
+    find_dominant_lag_with_prior,
+    lag_frames_to_bpm,
+):
+    def estimate_tempo(
+        onset_env: OnsetEnvelope,
+        min_bpm: float = DEFAULT_MIN_BPM,
+        max_bpm: float = DEFAULT_MAX_BPM,
+    ) -> TempoResult:
+        """Estimate global BPM and nominal beat interval via Wiener-Khinchin autocorrelation."""
+        autocorr = autocorrelate_wiener_khinchin(onset_env.values)
+        lag_bounds = bpm_range_to_lag_bounds(min_bpm, max_bpm, onset_env.frame_rate)
+        peak_lag = find_dominant_lag_with_prior(
+            autocorr, lag_bounds, onset_env.frame_rate
         )
-    })
-    return
+        bpm = lag_frames_to_bpm(peak_lag, onset_env.frame_rate)
+
+        return TempoResult(bpm=bpm, beat_interval_frames=peak_lag)
+
+    return (estimate_tempo,)
 
 
 @app.cell(hide_code=True)
@@ -264,14 +319,32 @@ def render_part3_theory(mo):
     return
 
 
-@app.cell(hide_code=True)
-def render_part3_code(detect_meter, inspect, mo):
-    mo.accordion({
-        "View Implementation: detect_meter (Harmonic Lag Prominence)": mo.md(
-            f"```python\n{inspect.getsource(detect_meter)}\n```"
+@app.cell
+def _(
+    MeterResult,
+    OnsetEnvelope,
+    autocorrelate_wiener_khinchin,
+    classify_meter_from_autocorr,
+    estimate_tempo,
+):
+    def detect_meter(
+        onset_env: OnsetEnvelope,
+        beat_interval_frames: int | None = None,
+    ) -> MeterResult:
+        """Classify 3/4 vs 4/4 meter by sampling autocorrelation at 3*tau_0 and 4*tau_0."""
+        tau_0 = (
+            beat_interval_frames
+            if beat_interval_frames is not None
+            else estimate_tempo(onset_env).beat_interval_frames
         )
-    })
-    return
+        autocorr = autocorrelate_wiener_khinchin(onset_env.values)
+        return classify_meter_from_autocorr(
+            autocorr=autocorr,
+            signal_len=len(onset_env.values),
+            beat_interval_frames=tau_0,
+        )
+
+    return (detect_meter,)
 
 
 @app.cell(hide_code=True)
@@ -329,14 +402,16 @@ def render_part4_theory(mo):
     return
 
 
-@app.cell(hide_code=True)
-def render_part4_code(align_beats, inspect, mo):
-    mo.accordion({
-        "View Implementation: align_beats (DP Trellis Recursion)": mo.md(
-            f"```python\n{inspect.getsource(align_beats)}\n```"
-        )
-    })
-    return
+@app.cell
+def _(OnsetEnvelope, TemporalBeatAlignment):
+    def align_beats(
+        onset_env: OnsetEnvelope,
+        bpm: float | None = None,
+    ) -> TemporalBeatAlignment:
+        """Track dynamic beat locations via 1D Ellis DP trellis recursion and backtracking."""
+        raise NotImplementedError("Stub: naive align_beats")
+
+    return (align_beats,)
 
 
 @app.cell(hide_code=True)
@@ -367,6 +442,120 @@ def render_part5_visualizer(mo):
     *(Interactive inspection cards and signal dropdowns will be wired here for exploratory playback).*
     """)
     return
+
+
+# ---------------------------------------------------------------------------
+# Appendix: Helper Functions
+# ---------------------------------------------------------------------------
+
+
+@app.cell(hide_code=True)
+def render_appendix_heading(mo):
+    mo.md(r"""
+    ## Appendix: Helper Functions
+
+    Mathematical and DSP helper primitives powering the STFT spectral flux, Wiener–Khinchin autocorrelation, and log-normal tempo prior weighting.
+    """)
+    return
+
+
+@app.cell
+def appendix_helpers(
+    DEFAULT_HOP_LENGTH,
+    DEFAULT_N_FFT,
+    DEFAULT_PRIOR_BPM,
+    DEFAULT_PRIOR_STD_OCTAVES,
+    LOG_COMPRESSION_FACTOR,
+    log_compression,
+    np,
+):
+    def pad_signal_centered(
+        signal: np.ndarray, n_fft: int = DEFAULT_N_FFT
+    ) -> np.ndarray:
+        """Center-pad signal with reflection to match standard STFT window centering."""
+        signal_f64 = np.asarray(signal, dtype=np.float64)
+        pad_width = n_fft // 2
+        return np.pad(signal_f64, pad_width, mode="reflect")
+
+    def segment_stft_windows(
+        signal: np.ndarray,
+        frame_length: int = DEFAULT_N_FFT,
+        hop_length: int = DEFAULT_HOP_LENGTH,
+    ) -> np.ndarray:
+        """Segment 1D signal into overlapping STFT analysis windows using stride tricks."""
+        n_frames = 1 + (len(signal) - frame_length) // hop_length
+        shape = (n_frames, frame_length)
+        strides = (signal.strides[0] * hop_length, signal.strides[0])
+        return np.lib.stride_tricks.as_strided(
+            signal, shape=shape, strides=strides
+        )
+
+    def compute_magnitude_spectrogram(
+        frames: np.ndarray,
+        n_fft: int = DEFAULT_N_FFT,
+    ) -> np.ndarray:
+        """Apply Hann window and compute one-sided real FFT magnitude."""
+        window = np.hanning(n_fft)
+        spec = np.fft.rfft(frames * window, axis=-1)
+        return np.abs(spec)
+
+    def compute_halfwave_rectified_flux(
+        mag_spec: np.ndarray,
+        compression_factor: float = LOG_COMPRESSION_FACTOR,
+    ) -> np.ndarray:
+        """Compute half-wave rectified difference of log-compressed magnitude frames."""
+        log_spec = log_compression(mag_spec, factor=compression_factor)
+        diff = np.diff(log_spec, axis=0)
+        rectified = np.maximum(0.0, diff)
+        flux = np.sum(rectified, axis=-1)
+        return np.pad(flux, (1, 0), mode="constant", constant_values=0.0)
+
+    def autocorrelate_wiener_khinchin(signal: np.ndarray) -> np.ndarray:
+        """Compute 1D autocorrelation for non-negative lags via Wiener-Khinchin FFT/IFFT."""
+        signal_f64 = np.asarray(signal, dtype=np.float64)
+        zero_mean_signal = signal_f64 - np.mean(signal_f64)
+
+        n = len(zero_mean_signal)
+        n_fft = 1 << (2 * n - 1).bit_length()
+
+        freq_spectrum = np.fft.rfft(zero_mean_signal, n=n_fft)
+        power_spectrum = np.abs(freq_spectrum) ** 2
+        raw_autocorr = np.fft.irfft(power_spectrum, n=n_fft)
+
+        return raw_autocorr[:n]
+
+    def find_dominant_lag_with_prior(
+        autocorr: np.ndarray,
+        lag_bounds: tuple[int, int],
+        frame_rate: float,
+        prior_bpm: float = DEFAULT_PRIOR_BPM,
+        prior_std_octaves: float = DEFAULT_PRIOR_STD_OCTAVES,
+    ) -> int:
+        """Find dominant lag weighted by log-normal human tapping tempo prior."""
+        min_lag, max_lag = lag_bounds
+        bounded_min_lag = max(1, min_lag)
+        bounded_max_lag = min(len(autocorr) - 1, max_lag)
+        if bounded_min_lag >= bounded_max_lag:
+            return bounded_min_lag
+
+        candidate_lags = np.arange(bounded_min_lag, bounded_max_lag + 1)
+        candidate_bpms = (60.0 * frame_rate) / candidate_lags
+        octave_deviations = (
+            np.log2(candidate_bpms / prior_bpm) / prior_std_octaves
+        )
+        prior_weights = np.exp(-0.5 * (octave_deviations**2))
+
+        weighted_autocorr = autocorr[candidate_lags] * prior_weights
+        return int(candidate_lags[np.argmax(weighted_autocorr)])
+
+    return (
+        autocorrelate_wiener_khinchin,
+        compute_halfwave_rectified_flux,
+        compute_magnitude_spectrogram,
+        find_dominant_lag_with_prior,
+        pad_signal_centered,
+        segment_stft_windows,
+    )
 
 
 if __name__ == "__main__":

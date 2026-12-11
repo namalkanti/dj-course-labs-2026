@@ -18,7 +18,17 @@ from dj_dsp.synth import (
 )
 from dj_dsp.timing_data import Meter, MeterResult, OnsetEnvelope, TimingBackend
 from dj_dsp.timing_librosa import LIBROSA_BACKEND
-from dj_dsp.timing_naive import NAIVE_BACKEND
+from timing.timing_dsp_lab import app
+
+_, _lab_defs = app.run()
+
+NAIVE_BACKEND = TimingBackend(
+    name="naive",
+    compute_onset_envelope=_lab_defs["compute_onset_envelope"],
+    estimate_tempo=_lab_defs["estimate_tempo"],
+    align_beats=_lab_defs["align_beats"],
+    detect_meter=_lab_defs["detect_meter"],
+)
 
 SAMPLE_RATE = 44100
 HOP_LENGTH = 512

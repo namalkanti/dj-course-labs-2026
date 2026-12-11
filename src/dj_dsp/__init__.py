@@ -9,7 +9,6 @@ from dj_dsp import (
     synth,
     timing_data,
     timing_librosa,
-    timing_naive,
 )
 from dj_dsp.spectral_data import (
     CutoffDetectionAnalysis,
@@ -30,7 +29,6 @@ __all__ = [
     "synth",
     "timing_data",
     "timing_librosa",
-    "timing_naive",
     "CutoffDetectionAnalysis",
     "SpectrumView",
     "SpectrogramView",

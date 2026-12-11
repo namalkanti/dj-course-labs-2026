@@ -10,8 +10,8 @@ import numpy as np
 from dj_dsp.timing_data import (
     MeterResult,
     OnsetEnvelope,
-    TempoResult,
     TemporalBeatAlignment,
+    TempoResult,
     TimingBackend,
 )
 from dj_dsp.utils import (
