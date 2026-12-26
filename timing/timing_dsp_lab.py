@@ -215,7 +215,7 @@ def _(
             hop_length=hop_length,
         )
 
-    return (compute_onset_envelope,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -230,7 +230,7 @@ def render_part1_trade_offs(mo, theory_dir):
     return
 
 
-@app.cell
+@app.cell(hide_code=True)
 def part1_tradeoff_controls(mo):
     n_fft_selector = mo.ui.dropdown(
         options={
@@ -453,7 +453,7 @@ def _(
             beat_interval_frames=tau_0,
         )
 
-    return (detect_meter,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -531,140 +531,6 @@ def render_part4_lessons(mo, theory_dir):
 @app.cell(hide_code=True)
 def render_part4_trade_offs(mo, theory_dir):
     mo.md((theory_dir / "part4_trade_offs.md").read_text(encoding="utf-8"))
-    return
-
-
-@app.cell(hide_code=True)
-def render_part5_visualizer(mo):
-    mo.md(r"""
-    ## Part 5: Interactive Step-Through & Visualizer
-
-    Test the naive first-principles MIR pipeline against deterministic synthetic fixtures.
-    Inspect the half-wave rectified spectral flux transients, Wiener–Khinchin autocorrelation harmonics, and $3\tau_0$ vs $4\tau_0$ meter prominence ratios.
-    """)
-    return
-
-
-@app.cell
-def part5_ui_controls(mo):
-    fixture_select = mo.ui.dropdown(
-        options={
-            "house_128": "Synthetic 4/4 House (128 BPM)",
-            "waltz_120": "Synthetic 3/4 Waltz (120 BPM)",
-            "breakbeat_140": "Synthetic Syncopated Breakbeat (140 BPM)",
-            "drift_110_130": "Synthetic Tempo Drift (110 -> 130 BPM)",
-        },
-        value="house_128",
-        label="Test Signal",
-    )
-
-    prior_bpm_slider = mo.ui.slider(
-        start=70.0,
-        stop=170.0,
-        step=5.0,
-        value=120.0,
-        label="Prior Center BPM",
-    )
-
-    prior_sigma_slider = mo.ui.slider(
-        start=0.5,
-        stop=2.0,
-        step=0.1,
-        value=1.0,
-        label="Prior Width (Octaves)",
-    )
-
-    mo.hstack(
-        [fixture_select, prior_bpm_slider, prior_sigma_slider],
-        justify="start",
-        gap=2,
-    )
-    return fixture_select, prior_bpm_slider, prior_sigma_slider
-
-
-@app.cell(hide_code=True)
-def part5_generate_and_analyze(
-    compute_onset_envelope,
-    detect_meter,
-    estimate_tempo,
-    fixture_select,
-    prior_bpm_slider,
-    prior_sigma_slider,
-):
-    from dj_dsp.synth import (
-        DEFAULT_FS,
-        generate_syncopated_breakbeat,
-        generate_synthetic_beat,
-        generate_tempo_drift_beat,
-        generate_waltz_beat,
-    )
-
-    key = fixture_select.value
-    duration = 6.0
-    audio_fs = DEFAULT_FS
-
-    if key == "house_128":
-        audio = generate_synthetic_beat(bpm=128.0, duration_sec=duration, fs=audio_fs)
-    elif key == "waltz_120":
-        audio = generate_waltz_beat(bpm=120.0, duration_sec=duration, fs=audio_fs)
-    elif key == "breakbeat_140":
-        audio = generate_syncopated_breakbeat(bpm=140.0, duration_sec=duration, fs=audio_fs)
-    elif key == "drift_110_130":
-        audio = generate_tempo_drift_beat(start_bpm=110.0, end_bpm=130.0, duration_sec=duration, fs=audio_fs)
-    else:
-        audio = generate_synthetic_beat(bpm=128.0, duration_sec=duration, fs=audio_fs)
-
-    onset = compute_onset_envelope(audio, fs=audio_fs)
-    tempo = estimate_tempo(
-        onset,
-        prior_bpm=float(prior_bpm_slider.value),
-        prior_std_octaves=float(prior_sigma_slider.value),
-    )
-    meter = detect_meter(onset, beat_interval_frames=tempo.beat_interval_frames)
-    return audio, audio_fs, meter, onset, tempo
-
-
-@app.cell(hide_code=True)
-def part5_interactive_dashboard(
-    audio,
-    audio_fs,
-    autocorrelate_wiener_khinchin,
-    meter,
-    mo,
-    np,
-    onset,
-    tempo,
-):
-    import io as _io
-    from dj_dsp.timing_plotting import plot_timing_dashboard, prepare_timing_dashboard
-    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
-    import soundfile as _sf
-
-    def _make_metric_cards() -> mo.Html:
-        high_conf = 0.7
-        mod_conf = 0.4
-        conf = "High" if meter.confidence >= high_conf else "Moderate" if meter.confidence >= mod_conf else "Ambiguous"
-        return mo.hstack(
-            [
-                mo.stat(value=f"{tempo.bpm:.1f} BPM", label="Detected Tempo"),
-                mo.stat(value=meter.meter.value, label="Detected Meter"),
-                mo.stat(value=f"{meter.ratio:.2f} ({conf})", label=r"Prominence 4/4 : 3/4"),
-                mo.stat(value=f"{tempo.beat_interval_frames} frames", label=r"Beat Interval $\tau_0$"),
-            ],
-            justify="space-between",
-            gap=2,
-        )
-
-    wav_buf = _io.BytesIO()
-    _sf.write(wav_buf, audio, audio_fs, format="WAV")
-    wav_buf.seek(0)
-    player = mo.audio(src=wav_buf.read())
-
-    _raw_autocorr = autocorrelate_wiener_khinchin(onset.values)
-    _view = prepare_timing_dashboard(audio, audio_fs, onset, tempo, _raw_autocorr)
-    _fig = plot_timing_dashboard(_view)
-    dashboard = mo.vstack([player, _make_metric_cards(), mo.image(_fig_to_image(_fig, dpi=160), rounded=True)], gap=1.5)
-    dashboard
     return
 
 
