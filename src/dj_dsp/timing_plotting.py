@@ -1,5 +1,7 @@
 """Matplotlib figures and data preparation for the timing lab."""
 
+from dataclasses import dataclass
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
@@ -13,6 +15,26 @@ AUTOCORRELATION_DEMO_DURATION_SEC = 2.0
 AUTOCORRELATION_DEMO_MAX_LAG_SEC = 1.6
 AUTOCORRELATION_DEMO_MIN_PEAK_LAG = 10
 MISALIGNED_BEAT_LAG_FRACTION = 0.4
+DASHBOARD_DURATION_SEC = 4.0
+DASHBOARD_MAX_LAG_BEATS = 5.2
+DEMO_BEAT_INTERVAL_SEC = 0.5
+DEMO_OFFBEAT_SEC = 0.26
+DEMO_NEXT_BEAT_SEC = 0.53
+DEMO_PENALTY_WEIGHT = 2.0
+DEMO_INTERVAL_COUNT = 250
+MIN_DEMO_TIME_SAMPLES = 2
+
+
+@dataclass(frozen=True)
+class LogMagnitudeSpectrogram:
+    """Display coordinates and log-scaled magnitude, with frequency-by-time values.
+
+    Arrays are shared and should be treated as read-only.
+    """
+
+    times: np.ndarray
+    frequencies_hz: np.ndarray
+    values: np.ndarray
 
 
 def prepare_spectrogram_plot(
@@ -32,6 +54,27 @@ def prepare_spectrogram_plot(
     num_bins = np.searchsorted(frequencies, max_frequency_hz, side="right")
     times = np.arange(log_magnitude.shape[0]) * hop_length / fs
     return times, frequencies[:num_bins] / 1000.0, log_magnitude[:, :num_bins].T
+
+
+def prepare_log_magnitude_spectrogram(
+    log_magnitude: np.ndarray,
+    fs: int,
+    n_fft: int,
+    hop_length: int,
+    max_frequency_hz: float,
+) -> LogMagnitudeSpectrogram:
+    """Prepare frequency-by-time log magnitude and its coordinates for display."""
+    times, frequencies_khz, values = prepare_spectrogram_plot(
+        log_magnitude, fs, n_fft, hop_length, max_frequency_hz
+    )
+    return LogMagnitudeSpectrogram(times, frequencies_khz * 1000.0, values)
+
+
+def prepare_signed_spectral_difference(log_magnitude: np.ndarray) -> np.ndarray:
+    """Sum signed frame differences across all frequency bins."""
+    if log_magnitude.ndim != SPECTROGRAM_DIMENSIONS or len(log_magnitude) == 0:
+        raise ValueError("expected a nonempty frame-by-frequency matrix")
+    return np.concatenate([[0.0], np.diff(log_magnitude, axis=0).sum(axis=1)])
 
 
 def prepare_autocorrelation_plot(
@@ -54,19 +97,18 @@ def prepare_autocorrelation_plot(
 
 
 def plot_spectral_flux_overview(
-    log_magnitude: np.ndarray, fs: int, n_fft: int, hop_length: int, rectified_flux: np.ndarray
+    spectrogram: LogMagnitudeSpectrogram, raw_delta: np.ndarray, onset: OnsetEnvelope
 ) -> Figure:
     """Render the annotated spectrogram and spectral flux illustration.
 
     The caller owns the returned figure and must close it after use.
     """
-    raw_delta = np.concatenate([[0.0], np.diff(log_magnitude, axis=0).sum(axis=1)])
     fig, (spectrogram_ax, flux_ax) = plt.subplots(2, 1, figsize=(10, 5.0), sharex=True, gridspec_kw={"height_ratios": [1.4, 1]})
 
-    times = _draw_spectrogram(spectrogram_ax, log_magnitude, fs, n_fft, hop_length)
+    _draw_spectrogram(spectrogram_ax, spectrogram)
     _annotate_transient_spectrogram(spectrogram_ax)
 
-    _draw_spectral_flux_comparison(flux_ax, times, raw_delta, rectified_flux)
+    _draw_spectral_flux_comparison(flux_ax, onset.times, raw_delta, onset.values)
 
     fig.tight_layout()
 
@@ -74,18 +116,19 @@ def plot_spectral_flux_overview(
 
 
 def plot_stft_tradeoff(
-    log_magnitude: np.ndarray, fs: int, n_fft: int, hop_length: int, flux: np.ndarray
+    spectrogram: LogMagnitudeSpectrogram, onset: OnsetEnvelope, n_fft: int
 ) -> Figure:
     """Render the interactive window and hop length comparison."""
     fig, (spectrogram_ax, flux_ax) = plt.subplots(1, 2, figsize=(11, 3.6))
-    times = _draw_spectrogram(spectrogram_ax, log_magnitude, fs, n_fft, hop_length)
+    _draw_spectrogram(spectrogram_ax, spectrogram)
+    times, flux = onset.times, onset.values
     spectrogram_ax.set_title(f"Spectrogram (N={n_fft})", fontsize=10, fontweight="bold")
     spectrogram_ax.set_ylabel("Frequency (kHz)", fontsize=9)
     spectrogram_ax.set_xlabel("Time (s)", fontsize=9)
 
     flux_ax.plot(times, flux, color="#00dd88", lw=2)
     flux_ax.fill_between(times, 0, flux, color="#00dd88", alpha=0.35)
-    flux_ax.set_title(f"1D Onset Envelope (H={hop_length})", fontsize=10, fontweight="bold")
+    flux_ax.set_title(f"1D Onset Envelope (H={onset.hop_length})", fontsize=10, fontweight="bold")
     flux_ax.set_xlabel("Time (s)", fontsize=9)
     flux_ax.set_ylabel("Flux Strength", fontsize=9)
     flux_ax.grid(True, linestyle=":", alpha=0.5)
@@ -95,18 +138,51 @@ def plot_stft_tradeoff(
     return fig
 
 
-def plot_autocorrelation_overview(
-    flux: np.ndarray, autocorr: np.ndarray, fs: int, hop_length: int, bpm: float
-) -> Figure:
-    """Render shifted onset envelopes and their autocorrelation."""
+@dataclass(frozen=True)
+class AutocorrelationOverview:
+    """Prepared illustrative curves; arrays should be treated as read-only."""
+
+    times: np.ndarray
+    original: np.ndarray
+    misaligned: np.ndarray
+    aligned: np.ndarray
+    lag_times: np.ndarray
+    autocorrelation: np.ndarray
+    bpm: float
+
+
+def prepare_autocorrelation_overview(
+    onset: OnsetEnvelope, autocorr: np.ndarray, bpm: float
+) -> AutocorrelationOverview:
+    """Prepare the known-tempo demonstration, including silent and short inputs."""
+    if bpm <= 0 or onset.fs <= 0 or onset.hop_length <= 0:
+        raise ValueError("bpm, sample rate, and hop length must be positive")
+    if onset.values.ndim != 1 or not len(onset.values) or autocorr.ndim != 1 or not len(autocorr):
+        raise ValueError("onset and autocorrelation must be nonempty 1D arrays")
+    count = min(len(onset.values), max(1, int(AUTOCORRELATION_DEMO_DURATION_SEC * onset.frame_rate)))
+    crop = onset.values[:count]
+    scale = np.max(np.abs(crop))
+    normalized = crop / scale if scale else np.zeros_like(crop)
+    beat_lag = round(60.0 / bpm * onset.frame_rate)
+    max_count = max(1, int(AUTOCORRELATION_DEMO_MAX_LAG_SEC * onset.frame_rate))
+    lag_values = autocorr[:max_count]
+    peak = np.max(np.abs(lag_values[AUTOCORRELATION_DEMO_MIN_PEAK_LAG:]), initial=0.0)
+    normalized_autocorr = lag_values / peak if peak else np.zeros_like(lag_values)
+    return AutocorrelationOverview(
+        np.arange(count) / onset.frame_rate, normalized,
+        _delay(normalized, int(beat_lag * MISALIGNED_BEAT_LAG_FRACTION)),
+        _delay(normalized, beat_lag), np.arange(len(lag_values)) / onset.frame_rate,
+        normalized_autocorr, bpm,
+    )
+
+
+def plot_autocorrelation_overview(view: AutocorrelationOverview) -> Figure:
+    """Render prepared shifted onset envelopes and their autocorrelation."""
+    bpm = view.bpm
     beat_seconds = 60.0 / bpm
-    num_crop_frames = int(AUTOCORRELATION_DEMO_DURATION_SEC * fs / hop_length)
-    crop_times, crop_flux = (np.arange(num_crop_frames) * hop_length) / fs, flux[:num_crop_frames]
-    normalization = np.max(crop_flux) if np.max(crop_flux) > 0 else 1.0
-    beat_lag = int(np.round(beat_seconds * fs / hop_length))
-    misaligned_lag = int(beat_lag * MISALIGNED_BEAT_LAG_FRACTION)
-    misaligned_flux = np.pad(crop_flux[:-misaligned_lag], (misaligned_lag, 0)) if misaligned_lag < len(crop_flux) else np.zeros_like(crop_flux)
-    aligned_flux = np.pad(crop_flux[:-beat_lag], (beat_lag, 0)) if beat_lag < len(crop_flux) else np.zeros_like(crop_flux)
+    crop_times, crop_flux = view.times, view.original
+    misaligned_flux, aligned_flux = view.misaligned, view.aligned
+    normalization = 1.0
 
     fig, (alignment_ax, autocorrelation_ax) = plt.subplots(2, 1, figsize=(10, 4.8), gridspec_kw={"height_ratios": [1.1, 1]})
 
@@ -125,9 +201,8 @@ def plot_autocorrelation_overview(
     alignment_ax.legend(loc="upper right", fontsize=8, framealpha=0.8)
     alignment_ax.grid(True, linestyle=":", alpha=0.4)
 
-    max_lag = int(AUTOCORRELATION_DEMO_MAX_LAG_SEC * fs / hop_length)
-    lag_times = (np.arange(max_lag) * hop_length) / fs
-    normalized_autocorr = autocorr[:max_lag] / np.max(autocorr[AUTOCORRELATION_DEMO_MIN_PEAK_LAG:max_lag])
+    lag_times = view.lag_times
+    normalized_autocorr = view.autocorrelation
 
     autocorrelation_ax.plot(lag_times, normalized_autocorr, color="#222222", lw=2, label="Autocorrelation $R(\\tau)$")
     autocorrelation_ax.fill_between(lag_times, 0, np.maximum(0, normalized_autocorr), color="#6c5ce7", alpha=0.25)
@@ -152,33 +227,89 @@ def plot_autocorrelation_overview(
     return fig
 
 
-def plot_beat_alignment_overview(
-    times: np.ndarray, flux: np.ndarray, beats: list[float], fs: int
-) -> Figure:
+@dataclass(frozen=True)
+class BeatAlignmentDemo:
+    """Illustrative beat and penalty data, not a computed DP result."""
+
+    times: np.ndarray
+    flux: np.ndarray
+    beats: np.ndarray
+    beat_values: np.ndarray
+    intervals: np.ndarray
+    penalties: np.ndarray
+    candidate_penalties: np.ndarray
+
+
+@dataclass(frozen=True)
+class TimingDashboardView:
+    """Prepared dashboard data. Arrays are treated as read-only."""
+
+    audio: np.ndarray
+    audio_times: np.ndarray
+    onset: OnsetEnvelope
+    grid_times: np.ndarray
+    lags: np.ndarray
+    autocorrelation: np.ndarray
+    beat_lag: int
+
+
+def prepare_beat_alignment_demo(
+    times: np.ndarray, flux: np.ndarray, beats: list[float]
+) -> BeatAlignmentDemo:
+    """Prepare hand-authored beat positions and the illustrative penalty curve."""
+    if times.ndim != 1 or flux.ndim != 1 or len(times) != len(flux) or len(times) < MIN_DEMO_TIME_SAMPLES:
+        raise ValueError("times and flux must be aligned 1D arrays with at least two samples")
+    if np.any(np.diff(times) <= 0):
+        raise ValueError("times must be strictly increasing")
+    beat_times = np.asarray(beats, dtype=float)
+    if beat_times.ndim != 1 or np.any(~np.isfinite(beat_times)) or np.any(np.diff(beat_times) <= 0):
+        raise ValueError("beat times must be finite and strictly increasing")
+    if np.any((beat_times < times[0]) | (beat_times > times[-1])):
+        raise ValueError("beat times must lie within the time axis")
+    intervals = np.linspace(0.20, 1.05, DEMO_INTERVAL_COUNT)
+    candidates = np.array([DEMO_OFFBEAT_SEC, DEMO_NEXT_BEAT_SEC])
+    return BeatAlignmentDemo(times, flux, beat_times, np.interp(beat_times, times, flux),
+                             intervals, _demo_penalty(intervals), _demo_penalty(candidates))
+
+
+def prepare_timing_dashboard(
+    audio: np.ndarray, audio_fs: int, onset: OnsetEnvelope, tempo: TempoResult, raw_autocorr: np.ndarray
+) -> TimingDashboardView:
+    """Prepare sample times, a nominal grid, and overlap-corrected lag data."""
+    if audio.ndim != 1 or len(audio) == 0 or audio_fs <= 0:
+        raise ValueError("audio must be nonempty and 1D, with a positive sample rate")
+    if tempo.bpm <= 0 or tempo.beat_interval_frames <= 0:
+        raise ValueError("tempo and beat interval must be positive")
+    max_lag = min(len(raw_autocorr) - 1, int(tempo.beat_interval_frames * DASHBOARD_MAX_LAG_BEATS))
+    lags, values = prepare_autocorrelation_plot(raw_autocorr, len(onset.values), max_lag)
+    times = np.arange(len(audio)) / audio_fs
+    grid = np.arange(0.0, min(DASHBOARD_DURATION_SEC, len(audio) / audio_fs), 60.0 / tempo.bpm)
+    return TimingDashboardView(audio, times, onset, grid, lags, values, tempo.beat_interval_frames)
+
+
+def plot_beat_alignment_overview(view: BeatAlignmentDemo) -> Figure:
     """Render the beat-alignment and timing-penalty illustration."""
     fig, (failure_ax, beats_ax, penalty_ax) = plt.subplots(3, 1, figsize=(10, 6.8), gridspec_kw={"height_ratios": [1, 1, 1]})
 
-    _draw_beat_tracking_failure_modes(failure_ax, times, flux)
+    _draw_beat_tracking_failure_modes(failure_ax, view.times, view.flux)
 
-    _draw_aligned_beats(beats_ax, times, flux, beats, fs)
+    _draw_aligned_beats(beats_ax, view)
 
-    _draw_beat_interval_penalty(penalty_ax)
+    _draw_beat_interval_penalty(penalty_ax, view)
 
     fig.tight_layout()
 
     return fig
 
 
-def plot_timing_dashboard(
-    audio: np.ndarray, audio_fs: int, onset: OnsetEnvelope, tempo: TempoResult, raw_autocorr: np.ndarray
-) -> Figure:
+def plot_timing_dashboard(view: TimingDashboardView) -> Figure:
     """Render the interactive waveform, onset and autocorrelation diagnostics."""
     fig, (waveform_ax, autocorrelation_ax) = plt.subplots(
         2, 1, figsize=(10, 6.2), gridspec_kw={"height_ratios": [1, 1]}
     )
-    _draw_waveform_and_beat_grid(waveform_ax, audio, audio_fs, onset, tempo)
+    _draw_waveform_and_beat_grid(waveform_ax, view)
 
-    _draw_dashboard_autocorrelation(autocorrelation_ax, onset, tempo, raw_autocorr)
+    _draw_dashboard_autocorrelation(autocorrelation_ax, view)
 
     fig.tight_layout()
     return fig
@@ -188,23 +319,26 @@ def plot_timing_dashboard(
 # --- Helper Functions ---
 
 
-def _draw_spectrogram(
-    ax: Axes, log_magnitude: np.ndarray, fs: int, n_fft: int, hop_length: int
-) -> np.ndarray:
-    """Draw the cropped log spectrogram and return its frame times in seconds."""
-    times, frequencies, image = prepare_spectrogram_plot(
-        log_magnitude, fs, n_fft, hop_length, max_frequency_hz=SPECTROGRAM_MAX_FREQUENCY_HZ
+def _demo_penalty(intervals: np.ndarray) -> np.ndarray:
+    return DEMO_PENALTY_WEIGHT * np.log2(intervals / DEMO_BEAT_INTERVAL_SEC) ** 2
+
+
+def _delay(values: np.ndarray, lag: int) -> np.ndarray:
+    """Delay an array by whole frames without changing its length."""
+    if lag <= 0:
+        return values.copy()
+    if lag >= len(values):
+        return np.zeros_like(values)
+    return np.pad(values[:-lag], (lag, 0))
+
+
+def _draw_spectrogram(ax: Axes, view: LogMagnitudeSpectrogram) -> None:
+    """Draw a prepared log-magnitude spectrogram."""
+    frequencies = view.frequencies_hz / 1000.0
+    ax.imshow(
+        view.values, origin="lower", aspect="auto",
+        extent=(view.times[0], view.times[-1], frequencies[0], frequencies[-1]), cmap="magma",
     )
-    all_frequencies = np.fft.rfftfreq(n_fft, d=1.0 / fs)
-    upper_bin = int(np.searchsorted(all_frequencies, SPECTROGRAM_MAX_FREQUENCY_HZ))
-    if upper_bin < len(all_frequencies):
-        image = image[:upper_bin]
-        upper_frequency = all_frequencies[upper_bin] / 1000.0
-    else:
-        upper_frequency = frequencies[-1]
-    ax.imshow(image, origin="lower", aspect="auto",
-              extent=(times[0], times[-1], frequencies[0], upper_frequency), cmap="magma")
-    return times
 
 
 def _annotate_transient_spectrogram(spectrogram_ax: Axes) -> None:
@@ -261,31 +395,29 @@ def _draw_beat_tracking_failure_modes(failure_ax: Axes, times: np.ndarray, flux:
     failure_ax.grid(True, linestyle=":", alpha=0.4)
 
 
-def _draw_aligned_beats(beats_ax: Axes, times: np.ndarray, flux: np.ndarray, beats: list[float], fs: int) -> None:
+def _draw_aligned_beats(beats_ax: Axes, view: BeatAlignmentDemo) -> None:
     """Overlay illustrative aligned beats and their inter-beat intervals."""
-    beats_ax.plot(times, flux, color="#2d3436", lw=1.5, label="Onset Envelope $O[t]$")
-    for index, beat in enumerate(beats):
-        value = flux[int(beat * fs)]
+    beats = view.beats
+    beats_ax.plot(view.times, view.flux, color="#2d3436", lw=1.5, label="Onset Envelope $O[t]$")
+    for index, (beat, value) in enumerate(zip(beats, view.beat_values, strict=True)):
         beats_ax.plot([beat, beat], [0, value], color="#0984e3", lw=2.2)
-        beats_ax.plot(beat, value, "o", color="#0984e3", markersize=7, label="DP Beat Track" if index == 0 else "")
+        beats_ax.plot(beat, value, "o", color="#0984e3", markersize=7, label="Illustrative beat track" if index == 0 else "")
 
     for index in range(len(beats) - 1):
         first_beat, second_beat = beats[index], beats[index + 1]
         beats_ax.annotate("", xy=(second_beat, 1.15), xytext=(first_beat, 1.15), arrowprops={"arrowstyle": "<->", "color": "#6c5ce7", "lw": 1.5})
         beats_ax.text((first_beat + second_beat) / 2, 1.22, f"$\\tau={second_beat - first_beat:.2f}s$", ha="center", fontsize=7.5, color="#6c5ce7", fontweight="bold")
 
-    beats_ax.set(title=r"2. Ellis DP Solution: Balances Local Reward $O[t]$ vs. Elastic Penalty", xlabel="Time (seconds)", ylabel="Onset Strength", ylim=(-0.05, 1.55), xlim=(0, 2.5))
+    beats_ax.set(title=r"2. Illustrative Alignment: Local Reward $O[t]$ vs. Elastic Penalty", xlabel="Time (seconds)", ylabel="Onset Strength", ylim=(-0.05, 1.55), xlim=(0, 2.5))
     beats_ax.legend(loc="upper right", fontsize=8, framealpha=0.8)
     beats_ax.grid(True, linestyle=":", alpha=0.4)
 
 
-def _draw_beat_interval_penalty(penalty_ax: Axes) -> None:
-    """Show the log-quadratic timing penalty for beat and offbeat candidates."""
-    beat_interval = 0.50
-    intervals = np.linspace(0.20, 1.05, 250)
-    penalty = 2.0 * (np.log2(intervals / beat_interval)) ** 2
-    offbeat_penalty = 2.0 * (np.log2(0.26 / beat_interval)) ** 2
-    beat_penalty = 2.0 * (np.log2(0.53 / beat_interval)) ** 2
+def _draw_beat_interval_penalty(penalty_ax: Axes, view: BeatAlignmentDemo) -> None:
+    """Show the prepared log-quadratic timing penalty."""
+    beat_interval = DEMO_BEAT_INTERVAL_SEC
+    intervals, penalty = view.intervals, view.penalties
+    offbeat_penalty, beat_penalty = view.candidate_penalties
 
     penalty_ax.plot(intervals, penalty, color="#d63031", lw=2.0, label=r"Spring Penalty $\alpha (\log_2 \tau / \tau_0)^2$")
     penalty_ax.fill_between(intervals, 0, penalty, color="#d63031", alpha=0.08)
@@ -297,17 +429,15 @@ def _draw_beat_interval_penalty(penalty_ax: Axes) -> None:
     penalty_ax.grid(True, linestyle=":", alpha=0.4)
 
 
-def _draw_waveform_and_beat_grid(waveform_ax: Axes, audio: np.ndarray, audio_fs: int, onset: OnsetEnvelope, tempo: TempoResult) -> None:
+def _draw_waveform_and_beat_grid(waveform_ax: Axes, view: TimingDashboardView) -> None:
     """Overlay the onset envelope and a tempo-spaced grid on the waveform."""
-    audio_times = np.linspace(0, len(audio) / audio_fs, len(audio))
-    waveform_ax.plot(audio_times, audio, color="#b2bec3", alpha=0.6, lw=0.8, label="Waveform $x(t)$")
+    waveform_ax.plot(view.audio_times, view.audio, color="#b2bec3", alpha=0.6, lw=0.8, label="Waveform $x(t)$")
     flux_ax = waveform_ax.twinx()
-    flux_ax.plot(onset.times, onset.values, color="#e17055", lw=1.6, label="Spectral Flux $SF[n]$")
+    flux_ax.plot(view.onset.times, view.onset.values, color="#e17055", lw=1.6, label="Spectral Flux $SF[n]$")
     flux_ax.set_ylabel("Onset Flux", color="#d63031")
     flux_ax.tick_params(axis="y", labelcolor="#d63031")
 
-    beat_interval_sec = 60.0 / max(1.0, tempo.bpm)
-    for index, grid_time in enumerate(np.arange(0.0, min(4.0, audio_times[-1]), beat_interval_sec)):
+    for index, grid_time in enumerate(view.grid_times):
         waveform_ax.axvline(
             grid_time, color="#0984e3", linestyle="--", alpha=0.5, lw=1.2,
             label="Grid (BPM Interval)" if index == 0 else "",
@@ -320,14 +450,12 @@ def _draw_waveform_and_beat_grid(waveform_ax: Axes, audio: np.ndarray, audio_fs:
     waveform_ax.grid(True, linestyle=":", alpha=0.3)
 
 
-def _draw_dashboard_autocorrelation(autocorrelation_ax: Axes, onset: OnsetEnvelope, tempo: TempoResult, raw_autocorr: np.ndarray) -> None:
+def _draw_dashboard_autocorrelation(autocorrelation_ax: Axes, view: TimingDashboardView) -> None:
     """Draw normalized autocorrelation and mark beat and bar harmonics."""
-    beat_lag_frames = tempo.beat_interval_frames
-    max_display_lag = min(len(raw_autocorr) - 1, int(beat_lag_frames * 5.2))
-    lags, unbiased_autocorr = prepare_autocorrelation_plot(
-        raw_autocorr, len(onset.values), max_display_lag
-    )
-    autocorrelation_ax.plot(lags[1:max_display_lag], unbiased_autocorr[1:max_display_lag], color="#2d3436", lw=1.5, label="Unbiased Autocorr $R_{norm}(\\tau)$")
+    beat_lag_frames = view.beat_lag
+    lags, unbiased_autocorr = view.lags, view.autocorrelation
+    max_display_lag = lags[-1]
+    autocorrelation_ax.plot(lags[1:], unbiased_autocorr[1:], color="#2d3436", lw=1.5, label="Unbiased Autocorr $R_{norm}(\\tau)$")
 
     harmonics = [
         (beat_lag_frames, r"$1\times \tau_0$ (Beat)", "#00b894", "-"),

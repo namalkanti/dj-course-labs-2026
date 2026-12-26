@@ -150,7 +150,13 @@ def render_part1_overview_figure(
     pad_signal_centered,
     segment_stft_windows,
 ):
-    from dj_dsp.timing_plotting import plot_spectral_flux_overview
+    from dj_dsp.timing_data import OnsetEnvelope as _OnsetEnvelope
+    from dj_dsp.timing_plotting import (
+        SPECTROGRAM_MAX_FREQUENCY_HZ as _MAX_HZ,
+        plot_spectral_flux_overview,
+        prepare_log_magnitude_spectrogram as _prepare_spectrogram,
+        prepare_signed_spectral_difference as _prepare_delta,
+    )
     from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     _fs = demo_fs
@@ -164,7 +170,9 @@ def render_part1_overview_figure(
 
     _rect_flux = compute_halfwave_rectified_flux(_mag)
 
-    mo.image(_fig_to_image(plot_spectral_flux_overview(_log, _fs, _n_fft, _hop, _rect_flux), dpi=160), rounded=True)
+    _spectrogram = _prepare_spectrogram(_log, _fs, _n_fft, _hop, _MAX_HZ)
+    _onset = _OnsetEnvelope(_rect_flux, _spectrogram.times, _fs, _hop)
+    mo.image(_fig_to_image(plot_spectral_flux_overview(_spectrogram, _prepare_delta(_log), _onset), dpi=160), rounded=True)
     return
 
 
@@ -259,7 +267,12 @@ def render_part1_tradeoff_interactive(
     pad_signal_centered,
     segment_stft_windows,
 ):
-    from dj_dsp.timing_plotting import plot_stft_tradeoff
+    from dj_dsp.timing_data import OnsetEnvelope as _OnsetEnvelope
+    from dj_dsp.timing_plotting import (
+        SPECTROGRAM_MAX_FREQUENCY_HZ as _MAX_HZ,
+        plot_stft_tradeoff,
+        prepare_log_magnitude_spectrogram as _prepare_spectrogram,
+    )
     from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     _fs = demo_fs
@@ -283,7 +296,9 @@ def render_part1_tradeoff_interactive(
     - Frame Step: `{_step_ms:.1f} ms` | Envelope Frame Rate: `{_fps:.1f} fps`
     """)
 
-    mo.vstack([_card, mo.image(_fig_to_image(plot_stft_tradeoff(_log, _fs, _N, _H, _flux), dpi=160), rounded=True)])
+    _spectrogram = _prepare_spectrogram(_log, _fs, _N, _H, _MAX_HZ)
+    _onset = _OnsetEnvelope(_flux, _spectrogram.times, _fs, _H)
+    mo.vstack([_card, mo.image(_fig_to_image(plot_stft_tradeoff(_spectrogram, _onset, _N), dpi=160), rounded=True)])
     return
 
 
@@ -311,7 +326,8 @@ def render_part2_overview_figure(
     pad_signal_centered,
     segment_stft_windows,
 ):
-    from dj_dsp.timing_plotting import plot_autocorrelation_overview
+    from dj_dsp.timing_data import OnsetEnvelope as _OnsetEnvelope
+    from dj_dsp.timing_plotting import plot_autocorrelation_overview, prepare_autocorrelation_overview
     from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     from dj_dsp.synth import _normalize_peak, _overlay_drum_hit, _synth_kick_drum
@@ -331,7 +347,10 @@ def render_part2_overview_figure(
     _flux = compute_halfwave_rectified_flux(compute_magnitude_spectrogram(_win, n_fft=DEFAULT_N_FFT))
     _autocorr = autocorrelate_wiener_khinchin(_flux)
 
-    _fig = plot_autocorrelation_overview(_flux, _autocorr, _fs, DEFAULT_HOP_LENGTH, _bpm)
+    _times = np.arange(len(_flux)) * DEFAULT_HOP_LENGTH / _fs
+    _onset = _OnsetEnvelope(_flux, _times, _fs, DEFAULT_HOP_LENGTH)
+    _view = prepare_autocorrelation_overview(_onset, _autocorr, _bpm)
+    _fig = plot_autocorrelation_overview(_view)
     mo.image(_fig_to_image(_fig, dpi=160), rounded=True)
     return
 
@@ -463,11 +482,11 @@ def render_part4_overview(mo, theory_dir):
 
 @app.cell(hide_code=True)
 def render_part4_overview_figure(mo, np):
-    from dj_dsp.timing_plotting import plot_beat_alignment_overview
+    from dj_dsp.timing_plotting import plot_beat_alignment_overview, prepare_beat_alignment_demo
     from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     _fs = 100
-    _t = np.linspace(0, 2.5, 250)
+    _t = np.arange(250) / _fs
     _flux = np.zeros_like(_t)
 
     # 5 slightly drifting beats: tau = 0.50, 0.53, 0.52, 0.49s
@@ -480,7 +499,8 @@ def render_part4_overview_figure(mo, np):
     _sync_idx = int(0.96 * _fs)
     _flux[_sync_idx - 1 : _sync_idx + 2] += [0.35, 0.90, 0.25]
 
-    mo.image(_fig_to_image(plot_beat_alignment_overview(_t, _flux, _beats, _fs), dpi=160), rounded=True)
+    _view = prepare_beat_alignment_demo(_t, _flux, _beats)
+    mo.image(_fig_to_image(plot_beat_alignment_overview(_view), dpi=160), rounded=True)
     return
 
 
@@ -616,7 +636,7 @@ def part5_interactive_dashboard(
     tempo,
 ):
     import io as _io
-    from dj_dsp.timing_plotting import plot_timing_dashboard
+    from dj_dsp.timing_plotting import plot_timing_dashboard, prepare_timing_dashboard
     from dj_dsp.utils.lab import fig_to_image as _fig_to_image
     import soundfile as _sf
 
@@ -641,7 +661,8 @@ def part5_interactive_dashboard(
     player = mo.audio(src=wav_buf.read())
 
     _raw_autocorr = autocorrelate_wiener_khinchin(onset.values)
-    _fig = plot_timing_dashboard(audio, audio_fs, onset, tempo, _raw_autocorr)
+    _view = prepare_timing_dashboard(audio, audio_fs, onset, tempo, _raw_autocorr)
+    _fig = plot_timing_dashboard(_view)
     dashboard = mo.vstack([player, _make_metric_cards(), mo.image(_fig_to_image(_fig, dpi=160), rounded=True)], gap=1.5)
     dashboard
     return
