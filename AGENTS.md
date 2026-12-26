@@ -1,5 +1,9 @@
 # Project Guidelines — DJ Audio DSP Labs (`dj_dsp`)
 
+## Environment & Tooling (CRITICAL)
+- **Always use `uv run` for executing Python scripts, tests, tools, and linters.** Never invoke system or ambient `python`, `pytest`, `marimo`, or `ruff` directly.
+- The project environment is managed strictly with `uv` (`uv run ...`, `uv pip ...`, `uv add ...`).
+
 ## Repository Scope & Architecture
 - Standalone Python project for digital signal processing (DSP) and music information retrieval (MIR) applied to DJ techniques.
 - Modeled after UC Berkeley EE123 lab format: mathematical formulations, from-scratch NumPy/SciPy algorithms, standard MIR comparisons (`librosa`), and reactive interactive inspection via [Marimo](https://marimo.io/).
@@ -26,6 +30,26 @@
 - **Binary Forensic Thresholding**:
   - Cutoff detection is binary: full-bandwidth high-quality audio ($\ge 19.5\text{ kHz}$) vs. low-bitrate transcode ($< 19.5\text{ kHz}$).
   - A threshold drop of $22\text{ dB}$ below the $11\text{–}14\text{ kHz}$ passband reference cleanly separates natural acoustic rolloff ($10\text{–}15\text{ dB}$ across $14\text{–}20\text{ kHz}$) from digital brickwall codec filters ($>20\text{ dB}$ into the noise floor).
+
+## Marimo Notebook Patterns & Rules (CANONICAL)
+- **Cell Output vs DAG Return Values**:
+  - In Marimo files (`@app.cell`), visual elements (Markdown, HTML, plots, UI widgets, vstacks) MUST be evaluated as expression statements on the final line(s) before a bare `return` (e.g. `view; return` or `mo.md(...); return`).
+  - NEVER write `return mo.vstack(...)`, `return mo.image(...)`, or `return mo.md(...)`. In Marimo's compiler, `return val` defines exported DAG variables (`return (val,)`), NOT visual cell output. Writing `return mo.image(...)` returns an unassigned object or integer index into the DAG and renders as `0` or nothing in the browser.
+- **Interactive UI Reactive Cell Pattern**:
+  - Create and display interactive controls (`mo.ui.dropdown`, `mo.ui.slider`) together in the control cell:
+    ```python
+    @app.cell
+    def controls_cell(mo):
+        selector = mo.ui.dropdown(...)
+        slider = mo.ui.slider(...)
+        mo.hstack([selector, slider])
+        return selector, slider
+    ```
+  - Downstream reactive cells consume the UI objects directly as arguments (`def view_cell(selector, slider, ...):`). When the user moves a control in the browser, Marimo re-executes all downstream cells reading `selector.value`.
+  - In the downstream cell, compute results, assemble the composite visual (`mo.vstack([player, stats, plot_img])`), evaluate it as the cell expression, and end with a bare `return`.
+- **DAG Variable Scope**:
+  - Variables local to a single cell should be prefixed with an underscore `_var` or kept within cell scope to prevent global namespace pollution.
+  - Exported definitions (functions, UI widgets, shared datasets) must have clean names without leading underscores and must be returned in `return (var1, var2)`.
 
 ## Verification Commands
 Always run verification using `uv`:

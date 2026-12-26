@@ -323,7 +323,7 @@ def _(
             hop_length=hop_length,
         )
 
-    return
+    return (compute_onset_envelope,)
 
 
 @app.cell(hide_code=True)
@@ -619,6 +619,8 @@ def render_part2_theory(mo):
 def _(
     DEFAULT_MAX_BPM,
     DEFAULT_MIN_BPM,
+    DEFAULT_PRIOR_BPM,
+    DEFAULT_PRIOR_STD_OCTAVES,
     OnsetEnvelope,
     TempoResult,
     autocorrelate_wiener_khinchin,
@@ -630,12 +632,18 @@ def _(
         onset_env: OnsetEnvelope,
         min_bpm: float = DEFAULT_MIN_BPM,
         max_bpm: float = DEFAULT_MAX_BPM,
+        prior_bpm: float = DEFAULT_PRIOR_BPM,
+        prior_std_octaves: float = DEFAULT_PRIOR_STD_OCTAVES,
     ) -> TempoResult:
         """Estimate global BPM and nominal beat interval via Wiener-Khinchin autocorrelation."""
         autocorr = autocorrelate_wiener_khinchin(onset_env.values)
         lag_bounds = bpm_range_to_lag_bounds(min_bpm, max_bpm, onset_env.frame_rate)
         peak_lag = find_dominant_lag_with_prior(
-            autocorr, lag_bounds, onset_env.frame_rate
+            autocorr,
+            lag_bounds,
+            onset_env.frame_rate,
+            prior_bpm=prior_bpm,
+            prior_std_octaves=prior_std_octaves,
         )
         bpm = lag_frames_to_bpm(peak_lag, onset_env.frame_rate)
 
@@ -765,7 +773,7 @@ def _(
             beat_interval_frames=tau_0,
         )
 
-    return
+    return (detect_meter,)
 
 
 @app.cell(hide_code=True)
@@ -965,8 +973,187 @@ def render_part5_visualizer(mo):
     mo.md(r"""
     ## Part 5: Interactive Step-Through & Visualizer
 
-    *(Interactive inspection cards and signal dropdowns will be wired here for exploratory playback).*
+    Test the naive first-principles MIR pipeline against deterministic synthetic fixtures.
+    Inspect the half-wave rectified spectral flux transients, Wiener–Khinchin autocorrelation harmonics, and $3\tau_0$ vs $4\tau_0$ meter prominence ratios.
     """)
+    return
+
+
+@app.cell
+def part5_ui_controls(mo):
+    fixture_select = mo.ui.dropdown(
+        options={
+            "house_128": "Synthetic 4/4 House (128 BPM)",
+            "waltz_120": "Synthetic 3/4 Waltz (120 BPM)",
+            "breakbeat_140": "Synthetic Syncopated Breakbeat (140 BPM)",
+            "drift_110_130": "Synthetic Tempo Drift (110 -> 130 BPM)",
+        },
+        value="house_128",
+        label="Test Signal",
+    )
+
+    prior_bpm_slider = mo.ui.slider(
+        start=70.0,
+        stop=170.0,
+        step=5.0,
+        value=120.0,
+        label="Prior Center BPM",
+    )
+
+    prior_sigma_slider = mo.ui.slider(
+        start=0.5,
+        stop=2.0,
+        step=0.1,
+        value=1.0,
+        label="Prior Width (Octaves)",
+    )
+
+    mo.hstack(
+        [fixture_select, prior_bpm_slider, prior_sigma_slider],
+        justify="start",
+        gap=2,
+    )
+    return fixture_select, prior_bpm_slider, prior_sigma_slider
+
+
+@app.cell(hide_code=True)
+def part5_generate_and_analyze(
+    compute_onset_envelope,
+    detect_meter,
+    estimate_tempo,
+    fixture_select,
+    prior_bpm_slider,
+    prior_sigma_slider,
+):
+    from dj_dsp.synth import (
+        DEFAULT_FS,
+        generate_syncopated_breakbeat,
+        generate_synthetic_beat,
+        generate_tempo_drift_beat,
+        generate_waltz_beat,
+    )
+
+    key = fixture_select.value
+    duration = 6.0
+    audio_fs = DEFAULT_FS
+
+    if key == "house_128":
+        audio = generate_synthetic_beat(bpm=128.0, duration_sec=duration, fs=audio_fs)
+    elif key == "waltz_120":
+        audio = generate_waltz_beat(bpm=120.0, duration_sec=duration, fs=audio_fs)
+    elif key == "breakbeat_140":
+        audio = generate_syncopated_breakbeat(bpm=140.0, duration_sec=duration, fs=audio_fs)
+    elif key == "drift_110_130":
+        audio = generate_tempo_drift_beat(start_bpm=110.0, end_bpm=130.0, duration_sec=duration, fs=audio_fs)
+    else:
+        audio = generate_synthetic_beat(bpm=128.0, duration_sec=duration, fs=audio_fs)
+
+    onset = compute_onset_envelope(audio, fs=audio_fs)
+    tempo = estimate_tempo(
+        onset,
+        prior_bpm=float(prior_bpm_slider.value),
+        prior_std_octaves=float(prior_sigma_slider.value),
+    )
+    meter = detect_meter(onset, beat_interval_frames=tempo.beat_interval_frames)
+    return audio, audio_fs, meter, onset, tempo
+
+
+@app.cell(hide_code=True)
+def part5_interactive_dashboard(
+    audio,
+    audio_fs,
+    autocorrelate_wiener_khinchin,
+    meter,
+    mo,
+    np,
+    onset,
+    tempo,
+):
+    import io as _io
+    import matplotlib.pyplot as _plt
+    import soundfile as _sf
+
+    def _render_plots() -> mo.Html:
+        fig, (ax_time, ax_lag) = _plt.subplots(
+            2, 1, figsize=(10, 6.2), gridspec_kw={"height_ratios": [1, 1]}
+        )
+        t_audio = np.linspace(0, len(audio) / audio_fs, len(audio))
+        ax_time.plot(t_audio, audio, color="#b2bec3", alpha=0.6, lw=0.8, label="Waveform $x(t)$")
+        ax_flux = ax_time.twinx()
+        ax_flux.plot(onset.times, onset.values, color="#e17055", lw=1.6, label="Spectral Flux $SF[n]$")
+        ax_flux.set_ylabel("Onset Flux", color="#d63031")
+        ax_flux.tick_params(axis="y", labelcolor="#d63031")
+
+        beat_sec = 60.0 / max(1.0, tempo.bpm)
+        for idx, t_grid in enumerate(np.arange(0.0, min(4.0, t_audio[-1]), beat_sec)):
+            ax_time.axvline(
+                t_grid, color="#0984e3", linestyle="--", alpha=0.5, lw=1.2,
+                label="Grid (BPM Interval)" if idx == 0 else "",
+            )
+        ax_time.set(
+            title="1. Waveform, Half-Wave Rectified Spectral Flux Transients & Estimated Beat Grid",
+            xlabel="Time (seconds)", ylabel="Audio Amplitude", xlim=(0, 4.0), ylim=(-1.05, 1.05),
+        )
+        ax_time.legend(loc="upper right", fontsize=8, framealpha=0.8)
+        ax_time.grid(True, linestyle=":", alpha=0.3)
+
+        raw_autocorr = autocorrelate_wiener_khinchin(onset.values)
+        lags = np.arange(len(raw_autocorr))
+        unbiased_autocorr = raw_autocorr / np.maximum(1, len(onset.values) - lags)
+        if unbiased_autocorr[0] > 0:
+            unbiased_autocorr = unbiased_autocorr / unbiased_autocorr[0]
+
+        tau_0 = tempo.beat_interval_frames
+        max_lag_disp = min(len(lags) - 1, int(tau_0 * 5.2))
+        ax_lag.plot(lags[1:max_lag_disp], unbiased_autocorr[1:max_lag_disp], color="#2d3436", lw=1.5, label="Unbiased Autocorr $R_{norm}(\\tau)$")
+
+        harmonics = [
+            (tau_0, r"$1\times \tau_0$ (Beat)", "#00b894", "-"),
+            (2 * tau_0, r"$2\times \tau_0$", "#74b9ff", ":"),
+            (3 * tau_0, r"$3\times \tau_0$ (3/4 Bar)", "#e17055", "--"),
+            (4 * tau_0, r"$4\times \tau_0$ (4/4 Bar)", "#6c5ce7", "-."),
+        ]
+        for lag_val, lbl, col, ls in harmonics:
+            if lag_val < len(unbiased_autocorr):
+                ax_lag.axvline(lag_val, color=col, linestyle=ls, lw=1.5, label=lbl)
+                ax_lag.plot(lag_val, unbiased_autocorr[lag_val], "o", color=col, markersize=6)
+
+        ax_lag.set(
+            title=r"2. Autocorrelation Lag Spectrum: Metric Harmonics ($\tau_0, 2\tau_0, 3\tau_0, 4\tau_0$)",
+            xlabel="Lag (analysis frames)", ylabel="Normalized Correlation", xlim=(0, max_lag_disp),
+        )
+        ax_lag.legend(loc="upper right", fontsize=8, framealpha=0.8)
+        ax_lag.grid(True, linestyle=":", alpha=0.3)
+
+        fig.tight_layout()
+        img_buf = _io.BytesIO()
+        fig.savefig(img_buf, format="png", dpi=160, bbox_inches="tight")
+        _plt.close(fig)
+        img_buf.seek(0)
+        return mo.image(img_buf.read(), rounded=True)
+
+    def _make_metric_cards() -> mo.Html:
+        high_conf = 0.7
+        mod_conf = 0.4
+        conf = "High" if meter.confidence >= high_conf else "Moderate" if meter.confidence >= mod_conf else "Ambiguous"
+        return mo.hstack(
+            [
+                mo.stat(value=f"{tempo.bpm:.1f} BPM", label="Detected Tempo"),
+                mo.stat(value=meter.meter.value, label="Detected Meter"),
+                mo.stat(value=f"{meter.ratio:.2f} ({conf})", label=r"Prominence 4/4 : 3/4"),
+                mo.stat(value=f"{tempo.beat_interval_frames} frames", label=r"Beat Interval $\tau_0$"),
+            ],
+            justify="space-between",
+            gap=2,
+        )
+
+    wav_buf = _io.BytesIO()
+    _sf.write(wav_buf, audio, audio_fs, format="WAV")
+    wav_buf.seek(0)
+    player = mo.audio(src=wav_buf.read())
+
+    dashboard = mo.vstack([player, _make_metric_cards(), _render_plots()], gap=1.5)
+    dashboard
     return
 
 
