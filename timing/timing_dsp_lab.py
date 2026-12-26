@@ -8,6 +8,8 @@ app = marimo.App(width="medium")
 
 @app.cell(hide_code=True)
 def init_marimo():
+    from pathlib import Path
+
     import marimo as mo
     import numpy as np
 
@@ -30,6 +32,7 @@ def init_marimo():
         log_compression,
     )
 
+    theory_dir = Path(__file__).resolve().parent / "theory"
     DEFAULT_N_FFT = 2048
     DEFAULT_HOP_LENGTH = 512
     DEFAULT_MIN_BPM = 60.0
@@ -61,16 +64,13 @@ def init_marimo():
         log_compression,
         mo,
         np,
+        theory_dir,
     )
 
 
 @app.cell(hide_code=True)
-def render_header(mo):
-    mo.md(r"""
-    # DSP Lab: First-Principles MIR Timing Engines
-
-    *From-scratch NumPy implementation of transient extraction (spectral flux), autocorrelation tempo estimation (Wiener–Khinchin), metric discrimination ($4/4$ vs $3/4$), and dynamic programming beat alignment (Ellis trellis).*
-    """)
+def render_header(mo, theory_dir):
+    mo.md((theory_dir / "header.md").read_text(encoding="utf-8"))
     return
 
 
@@ -114,32 +114,14 @@ def render_constants_reference(
 
 
 @app.cell(hide_code=True)
-def render_part1_heading(mo):
-    mo.md(r"""
-    ## I: Transient Extraction via Half-Wave Rectified Spectral Flux
-    """)
+def render_part1_heading(mo, theory_dir):
+    mo.md((theory_dir / "part1_heading.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part1_overview(mo):
-    mo.md(r"""
-    ### A: High-Level Overview
-
-    To detect musical tempo and rhythm, we first isolate new sounds (kick onsets, snare hits, hi-hat taps) at the time they are introduced from continuous audio:
-
-    1. **New sounds introduce new frequencies**
-       A sudden strike introduces energy into frequency bands that were quiet or absent in the preceding instant. We want to locate these exact time points.
-
-    2. **Spectrogram reveals frequency appearance over time**
-       A spectrogram exposes when new frequencies appear (subject to parameter time-frequency trade-offs). Because we only need to pinpoint *when* events happen, we prioritize time resolution—frequency resolution does not matter here.
-
-    3. **Spectral flux measures the change**
-       Spectral flux is the frame-to-frame change in energy across frequency bins at a given time step. Because we don't care *which* specific notes were struck, we sum the changes across all frequency bins together, collapsing the 2D time-frequency slice into a single time point.
-
-    4. **Half-wave rectification: discard decay**
-       We only care about newly introduced sounds, so we keep only positive changes ($\Delta > 0$). When existing frequencies ring out and decay, the energy change is negative; decay does not signal a new rhythmic onset, so negative values are discarded.
-    """)
+def render_part1_overview(mo, theory_dir):
+    mo.md((theory_dir / "part1_overview.md").read_text(encoding="utf-8"))
     return
 
 
@@ -241,52 +223,8 @@ def render_part1_overview_figure(
 
 
 @app.cell(hide_code=True)
-def render_part1_theory(mo):
-    mo.md(r"""
-    ### B: Mathematics
-
-    To locate rhythmic events in raw continuous audio, we extract a 1D **onset strength envelope** $SF(n)$ using the Short-Time Fourier Transform (STFT).
-
-    ---
-
-    #### 1. Centered Zero-Padding & Framing
-    For window size $N$ and hop size $H$, the continuous signal $x[t]$ is centered and framed:
-
-    $$x_n[m] = x[n \cdot H + m] \cdot w[m], \quad m = 0, \dots, N-1$$
-
-    - $n$ is the time frame index (advancing in time by hop size $H$ audio samples).
-    - $m$ is the local sample index within the window.
-    - $w[m]$ is a symmetric Hann window tapering the edges smoothly to zero, preventing boundary discontinuities from creating high-frequency spectral leakage.
-
-    #### 2. Magnitude Spectrogram & Log Compression
-    We compute the discrete Fourier transform for each frame:
-
-    $$X(n, k) = \sum_{m=0}^{N-1} x_n[m] e^{-j 2\pi k m / N}$$
-
-    where $k$ is the frequency bin index. We then apply logarithmic dynamic range compression:
-
-    $$\Lambda(n, k) = \log\left(1 + \gamma \cdot |X(n, k)|\right), \quad \gamma = 100$$
-
-    **Hearing perceives proportional ratios, not absolute magnitude differences.** A sub-bass kick carries massive physical amplitude compared to a hi-hat:
-
-    ```text
-    Linear Magnitude |X|:   Kick:   1000 → 1200  (Δ = +200)  ← 10x larger, drowns out everything!
-                            Hi-hat:   10 →   30  (Δ = +20)   ← ignored
-
-    After Log:              Kick:   log(1200) - log(1000) = log(1.2) ≈ +0.08
-                            Hi-hat: log(30)   - log(10)   = log(3.0) ≈ +0.48  ← attack preserved!
-    ```
-
-    - **Turns ratios into differences**: $\log A - \log B = \log(A/B)$. Proportional surges in quiet, high-frequency transients now produce spikes just as prominent as low-end kicks.
-    - **The $+1$**: Ensures silence remains zero ($\log(1) = 0$) rather than dropping to $-\infty$.
-
-    #### 3. Half-Wave Rectification & Bin Summation
-
-    $$SF(n) = \sum_{k=0}^{K-1} \max\left(0, \Lambda(n, k) - \Lambda(n-1, k)\right)$$
-
-    - **Only keep positives ($\max(0, \Delta)$)**: We only care about newly introduced sounds ($\Delta > 0$). When a drum hit or note rings out and decays, $\Delta \le 0$; these negative drops are irrelevant to transient detection and are clamped to 0.
-    - **Sum across all bins $k$**: Since we only care *when* an event occurs rather than *which* specific note was played, individual frequencies do not matter. We sum across all bins to collapse the 2D time-frequency slice into a single 1D onset strength scalar $SF(n)$ at frame $n$.
-    """)
+def render_part1_theory(mo, theory_dir):
+    mo.md((theory_dir / "part1_theory.md").read_text(encoding="utf-8"))
     return
 
 
@@ -327,22 +265,14 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part1_lessons(mo):
-    mo.md(r"""
-    ### C: Personal Analysis & Lessons
-    1. **Log Dynamic Range Compression is Essential**: Without logarithmic compression ($\log(1 + 100 \cdot |X|)$), kick drum energy dwarfs snares and cymbals 100:1. The autocorrelation would lock onto 2-beat kick intervals instead of human-perceived pulse.
-    2. **Centered Framing**: Centering the first STFT window at $t=0$ with reflection padding ensures that sharp attack transients occurring at the exact start of a track are not truncated.
-    """)
+def render_part1_lessons(mo, theory_dir):
+    mo.md((theory_dir / "part1_lessons.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part1_trade_offs(mo):
-    mo.md(r"""
-    ### D: Parameter Trade-Offs
-    - **Window Length ($N=2048 \approx 46.4\text{ ms}$)**: Balances frequency resolution ($\approx 21.5\text{ Hz}$) needed to resolve sub-bass vs time smearing.
-    - **Hop Length ($H=512 \approx 11.6\text{ ms}$)**: Frame rate of $\approx 86.13\text{ fps}$ provides sub-12ms temporal accuracy, well within the $\sim 20\text{–}30\text{ ms}$ perceptual human threshold for rhythmic synchronization.
-    """)
+def render_part1_trade_offs(mo, theory_dir):
+    mo.md((theory_dir / "part1_trade_offs.md").read_text(encoding="utf-8"))
     return
 
 
@@ -450,27 +380,14 @@ def render_part1_tradeoff_interactive(
 
 
 @app.cell(hide_code=True)
-def render_part2_heading(mo):
-    mo.md(r"""
-    ## II: Global Tempo Estimation via Wiener–Khinchin Autocorrelation
-    """)
+def render_part2_heading(mo, theory_dir):
+    mo.md((theory_dir / "part2_heading.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part2_overview(mo):
-    mo.md(r"""
-    ### A: High-Level Overview
-    Once we have the spectral flux showing when new sounds are introduced, we want to find the tempo (BPM).
-
-    A naive approach would be to measure the time distance between adjacent spikes. But in real music, that fails immediately:
-    - **Syncopation**: Snares or hi-hats land on 8th-note or 16th-note offbeats.
-    - **Missed hits & variations**: Kicks drop out during breakdowns or leave beats empty.
-
-    Because of this irregularity, individual interval measurements are noisy and inconsistent. Instead, we compute the **autocorrelation** of the spectral flux—sliding the spike train against a delayed copy of itself.
-
-    At arbitrary offsets, spikes mostly hit silence or misalign. But when the offset equals the true underlying beat period, repeated hits across bars line up and reinforce each other simultaneously. Even with syncopation and missed hits, the true beat interval produces the strongest overall correlation peak.
-    """)
+def render_part2_overview(mo, theory_dir):
+    mo.md((theory_dir / "part2_overview.md").read_text(encoding="utf-8"))
     return
 
 
@@ -564,54 +481,8 @@ def render_part2_overview_figure(
 
 
 @app.cell(hide_code=True)
-def render_part2_theory(mo):
-    mo.md(r"""
-    ### B: Mathematics
-
-    The inter-beat period corresponds to the offset (lag $\tau$) that produces the strongest peak in the onset envelope's autocorrelation $R(\tau)$.
-
-    ---
-
-    #### 1. Fast Autocorrelation via Wiener–Khinchin
-    Directly sliding an $N$-frame envelope against itself for every offset $\tau$ takes $\mathcal{O}(N^2)$ operations ($\sim 2 \times 10^8$ multiplies for a 3-minute track).
-
-    Instead, we use the property that **convolution in time equals multiplication in frequency**:
-
-    $$R(\tau) = \mathcal{F}^{-1}\left( |\mathcal{F}(e - \bar{e})|^2 \right)$$
-
-    - **The signal $e$**: The 1D spectral flux envelope $SF(n)$ from Section I.
-    - **Subtracting the mean ($e - \bar{e}$)**: Removes the flat DC baseline so only rhythmic spikes produce correlation.
-    - **Square in frequency ($|\mathcal{F}|^2$)**: FFT $\to$ square magnitudes $\to$ IFFT. This computes correlation scores for **all offsets $\tau$ simultaneously** in $\mathcal{O}(N \log N)$ ($<2\text{ ms}$).
-    - **Zero-padding ($2N-1$)**: Padded with trailing zeros to prevent circular convolution (stops the end of the song from wrapping around into the start).
-
-    #### 2. Converting Frame Offset (Lag $\tau$) to BPM
-    Each STFT frame steps forward by $H$ audio samples, so each frame represents $\Delta t = \frac{H}{f_s}$ seconds.
-
-    If the correlation peaks at offset $\tau$ frames, the beat interval in seconds is $T_{\text{beat}} = \tau \cdot \frac{H}{f_s}$. Converting period in seconds to beats per minute:
-
-    $$\text{BPM}(\tau) = \frac{60}{T_{\text{beat}}} = \frac{60 \cdot f_s}{\tau \cdot H}$$
-
-    #### 3. Log-Normal Tempo Prior (Octave Ambiguity vs. Heuristic Bias)
-    Autocorrelation naturally exhibits harmonic peaks: if a track has beats at $\tau_0$ (120 BPM), it *also* peaks at $2\tau_0$ (60 BPM, halftime) and $\tau_0/2$ (240 BPM, doubletime). If a kick drum only plays on beats 1 and 3, the 60 BPM peak can actually be taller than 120 BPM.
-
-    To resolve this, we weight candidate lags by a Gaussian centered at a human foot-tapping prior ($B_0 = 120\text{ BPM}$) in log-tempo space:
-
-    $$w(\tau) = \exp\left( -\frac{1}{2} \left( \frac{\log_2(\text{BPM}(\tau) / B_0)}{\sigma_{\text{oct}}} \right)^2 \right)$$
-
-    ```text
-    Weight w(BPM)
-     1.0 |                .---. (120 BPM: peak weight = 1.0)
-         |               /     \
-     0.6 |     .--------'       '--------. (60 & 240 BPM: 1 octave away ≈ 0.6)
-         |    /                           \
-     0.1 |---'                             '--- (30 & 480 BPM: suppressed)
-         +---------------------------------------> Log-BPM
-             30       60       120      240      480
-    ```
-
-    - **Why $\log_2$?** Musical tempo perception is octave-based. Halving to 60 BPM and doubling to 240 BPM are both 1 octave away and penalized equally.
-    - **The Trade-Off / Failure Mode**: While this stabilizes typical 115–130 BPM dance music, it is a heuristic, not physics. For extreme tempos (e.g. 200 BPM power metal or 174 BPM drum & bass), the 120 BPM prior penalizes the true fundamental and forces the detector into spurious subharmonics.
-    """)
+def render_part2_theory(mo, theory_dir):
+    mo.md((theory_dir / "part2_theory.md").read_text(encoding="utf-8"))
     return
 
 
@@ -653,98 +524,32 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part2_lessons(mo):
-    mo.md(r"""
-    ### C: Personal Analysis & Lessons
-    **Priors vs. Pure Physics on Real Audio (DragonForce vs. CloZee)**:
-    - On *CloZee – Secret Place* (92.3 BPM downtempo), raw unweighted autocorrelation and prior-weighted autocorrelation agree identically at 92.29 BPM in 4/4 meter.
-    - On *DragonForce – Through The Fire And Flames* (200 BPM power metal), unweighted raw autocorrelation correctly captures the true 200 BPM double-kick fundamental as peak #1 ($1.88 \times 10^7$). However, librosa's built-in 120 BPM log-normal prior penalizes 200 BPM and forces the estimate down to 132.5 BPM (triplet sweep-picking harmonic).
-    - **Takeaway**: Perceptual priors optimize the common case (115–130 BPM dance music) but introduce systematic blind spots at the genre margins unless the user tunes `start_bpm`.
-    """)
+def render_part2_lessons(mo, theory_dir):
+    mo.md((theory_dir / "part2_lessons.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part2_trade_offs(mo):
-    mo.md(r"""
-    ### D: Parameter Trade-Offs
-    - **Search Bounds ($[\text{min\_bpm}, \text{max\_bpm}] = [60, 200]$)**: Restricts the lag search window. If `min_bpm` is set too low ($< 40$), the peak picker risks locking onto 2-bar or 4-bar phrase cycles. If `max_bpm` is set too high ($> 240$), 16th-note drum rolls can trigger octave-doubling errors.
-    - **Prior Width ($\sigma_{\text{oct}} = 1.0$)**: Controls selectivity. A narrower prior ($\sigma=0.5$) aggressively forces dance tempos toward 120 BPM, while a wider prior ($\sigma \ge 1.5$) behaves almost like unweighted physical correlation.
-    """)
+def render_part2_trade_offs(mo, theory_dir):
+    mo.md((theory_dir / "part2_trade_offs.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part3_heading(mo):
-    mo.md(r"""
-    ## III: Bar & Meter Discrimination via Multi-Lag Prominence Ratio
-    """)
+def render_part3_heading(mo, theory_dir):
+    mo.md((theory_dir / "part3_heading.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part3_overview(mo):
-    mo.md(r"""
-    ### A: High-Level Overview
-    Once we know the beat interval $\tau_0$, how do we know if it's a **4/4 dance track** or a **3/4 waltz**?
-
-    Musical bars start on a **downbeat** (beat 1), which carries the heaviest physical hit (kick accent, bass note change):
-    - **4/4 meter**: Downbeats repeat every **4 beats** ($4\tau_0$).
-    - **3/4 meter**: Downbeats repeat every **3 beats** ($3\tau_0$).
-
-    Since autocorrelation measures self-similarity at any offset, we check which offset has a stronger correlation peak: $4\tau_0$ or $3\tau_0$. Their ratio tells us the meter.
-    """)
+def render_part3_overview(mo, theory_dir):
+    mo.md((theory_dir / "part3_overview.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part3_theory(mo):
-    mo.md(r"""
-    ### B: Mathematics
-
-    ---
-
-    #### 1. Normalizing for Overlap Shrinkage
-    When you slide a track by lag $\tau$, the two copies only overlap by $N - \tau$ frames:
-
-    ```text
-    Lag 0:    [=========== N frames ===========]
-              [=========== N frames ===========]
-              Overlap = N frames (sum of N terms)
-
-    Lag τ:    [=========== N frames ===========]
-                      [=========== N frames ===========]
-                      |←-- Overlap = N - τ frames ---→| (fewer terms summed!)
-    ```
-
-    As lag $\tau$ increases, the overlap window shrinks, meaning **fewer numbers are being added together in the sum**. This causes the raw correlation to naturally decay toward zero at larger lags.
-
-    Since $4\tau_0$ is a longer lag than $3\tau_0$, its raw sum is unfairly penalized simply because fewer frames overlap. We divide by the overlap count $(N - \tau)$ so we are comparing the **average correlation per overlapping frame**:
-
-    $$R_{\text{norm}}(\tau) = \frac{R(\tau)}{N - \tau}$$
-
-    #### 2. Handling Non-Integer Lags (Smoothing & Search Window)
-    A track's tempo rarely divides into an exact integer number of frames (e.g. 128 BPM is $\tau_0 \approx 40.37$ frames, so $3\tau_0 \approx 121.1$ and $4\tau_0 \approx 161.5$). The true peak sits between discrete array bins.
-
-    Instead of checking a single index, we:
-    - Apply a light 1D Gaussian blur ($\sigma = 1.2$ frames) to smooth discrete sampling jumps.
-    - Search a small window of radius $r = 0.125 \cdot \tau_0$ ($\pm 1/8\text{th}$ of a beat) around $3\tau_0$ and $4\tau_0$ to grab the true local peak.
-
-    #### 3. Meter Prominence Ratio
-    We find the highest correlation peak in a small window around 4 beats vs 3 beats:
-
-    $$\text{peak}_4 = \max \Big\{ R_{\text{norm}}(\tau) \;\Big|\; \tau \in [4\tau_0 - r, \; 4\tau_0 + r] \Big\}$$
-
-    $$\text{peak}_3 = \max \Big\{ R_{\text{norm}}(\tau) \;\Big|\; \tau \in [3\tau_0 - r, \; 3\tau_0 + r] \Big\}$$
-
-    Then compute their prominence ratio:
-
-    $$\rho = \frac{\text{peak}_4}{\text{peak}_3}$$
-
-    - **$\rho > 1 + \epsilon$**: Strong 4-beat pulse $\implies$ **4/4** (house, techno, hip-hop)
-    - **$\rho < 1 - \epsilon$**: Strong 3-beat pulse $\implies$ **3/4** (waltz)
-    - **In between**: Ambiguous / polyrhythmic (no confident call)
-    """)
+def render_part3_theory(mo, theory_dir):
+    mo.md((theory_dir / "part3_theory.md").read_text(encoding="utf-8"))
     return
 
 
@@ -777,46 +582,26 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part3_lessons(mo):
-    mo.md(r"""
-    ### C: Personal Analysis & Lessons
-    1. **Unbiased Normalization is Mandatory**: Without dividing by $(N - \tau)$, the linear window decay penalizes $4\tau_0$ more than $3\tau_0$, biasing the ratio downward and occasionally causing syncopated 4/4 tracks to be misclassified as 3/4.
-    2. **Discrete Frame Quantization**: At high frame rates or non-integer BPMs, discrete frame rounding can split energy between two adjacent bins. Gaussian smoothing ($\sigma=1.2$) bridges this discrete sampling gap without flattening distinct harmonic peaks.
-    """)
+def render_part3_lessons(mo, theory_dir):
+    mo.md((theory_dir / "part3_lessons.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part3_trade_offs(mo):
-    mo.md(r"""
-    ### D: Parameter Trade-Offs
-    - **Tolerance Margin ($\epsilon = 0.05$)**: Requires a $5\%$ energy difference between 4-beat and 3-beat peaks before making a confident call. A smaller $\epsilon$ risks flipping on polyrhythmic snares; a larger $\epsilon$ leaves legitimate subtle waltzes unclassified.
-    - **Search Window Radius ($r = 0.125 \cdot \tau_0$)**: Allows $\pm 1/8\text{th}$ beat flexibility for swing and slight tempo variations while preventing overlap between the 3-beat and 4-beat search windows.
-    """)
+def render_part3_trade_offs(mo, theory_dir):
+    mo.md((theory_dir / "part3_trade_offs.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part4_heading(mo):
-    mo.md(r"""
-    ## IV: Dynamic Programming Beat Tracking (Ellis Trellis)
-    """)
+def render_part4_heading(mo, theory_dir):
+    mo.md((theory_dir / "part4_heading.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part4_overview(mo):
-    mo.md(r"""
-    ### A: High-Level Overview
-    Section II gave us the **global average tempo** $\tau_0$. But applying a single rigid grid ($t_m = t_0 + m \cdot \tau_0$) fails on real music:
-
-    - **Tempo Drift**: Live drummers, analog vinyl, and tempo ramps speed up and slow down. A rigid grid drifts completely out of phase within a few bars.
-    - **Syncopation & Fills**: Greedily picking the loudest local spikes doesn't work either—it gets tricked by offbeat snares and 16th-note rolls.
-
-    **Dynamic Programming (DP)** solves this as a balancing act:
-    1. **Local Reward**: Place beats on strong physical transient spikes (from Section I).
-    2. **Global Spring Penalty**: Penalize the spacing between consecutive beats whenever it stretches or compresses away from $\tau_0$.
-    """)
+def render_part4_overview(mo, theory_dir):
+    mo.md((theory_dir / "part4_overview.md").read_text(encoding="utf-8"))
     return
 
 
@@ -894,45 +679,8 @@ def render_part4_overview_figure(mo, np):
 
 
 @app.cell(hide_code=True)
-def render_part4_theory(mo):
-    mo.md(r"""
-    ### B: Mathematics
-
-    ---
-
-    #### 1. The Dynamic Programming State
-    At every audio frame $t$, we ask:
-    > *"If a beat lands at frame $t$, what is the highest possible score accumulated from the start of the track up to here?"*
-
-    We store this cumulative score in an array $D[t]$.
-
-    #### 2. The Recurrence (Bellman Equation)
-    For a beat to land at frame $t$, the *previous* beat must have occurred at some earlier frame $t - \tau$. We sweep candidate gaps $\tau$ across a search window roughly one beat ago:
-
-    $$D[t] = O[t] + \max \Big\{ D[t - \tau] - \text{Penalty}(\tau) \;\Big|\; \tau \in [\tau_0 / 2, \; 2\tau_0] \Big\}$$
-
-    - **Local Transient Reward $O[t]$**: The onset strength at frame $t$. High if a drum hits here; low if silent.
-    - **Search Window $\tau \in [\tau_0 / 2, \; 2\tau_0]$**: We sweep candidate predecessor frames between half a beat and two beats in the past.
-    - **Candidate Score**: For each past candidate $t - \tau$, take its accumulated score $D[t - \tau]$ and subtract the spring penalty for deviating from $\tau_0$.
-    - **The $\max \{ \dots \}$**: Selects the predecessor frame that gives the highest combined score.
-
-    #### 3. The Log-Quadratic "Spring" Penalty
-    $$\text{Penalty}(\tau) = \alpha \cdot \left( \log_2 \frac{\tau}{\tau_0} \right)^2$$
-
-    - If the gap matches the expected beat interval ($\tau = \tau_0$), $\log_2(1) = 0 \implies \textbf{zero penalty}$.
-    - **Why $\log_2$?** Double-spacing ($\tau = 2\tau_0$) and half-spacing ($\tau = \tau_0 / 2$) are penalized symmetrically.
-    - **Spring stiffness $\alpha$**: Higher $\alpha$ acts like a stiff steel rod (rigid grid); lower $\alpha$ acts like a loose rubber band (chases every local transient).
-
-    #### 4. Traceback (Extracting the Final Beat Grid)
-    During the forward pass, we record which predecessor frame gave the winning score:
-
-    $$P[t] = t - \tau^* \quad \text{(where } \tau^* \text{ is the winning lag)}$$
-
-    At the end of the song:
-    1. Pick the highest scoring frame near the end: $\text{beat}_{\text{last}} = \arg\max_t D[t]$.
-    2. Follow the pointers backwards: $P[\text{beat}_{\text{last}}] \to P[\dots]$ until reaching $t = 0$.
-    3. Reverse the sequence to obtain the final phase-locked beat times.
-    """)
+def render_part4_theory(mo, theory_dir):
+    mo.md((theory_dir / "part4_theory.md").read_text(encoding="utf-8"))
     return
 
 
@@ -949,22 +697,14 @@ def _(OnsetEnvelope, TemporalBeatAlignment):
 
 
 @app.cell(hide_code=True)
-def render_part4_lessons(mo):
-    mo.md(r"""
-    ### C: Personal Analysis & Lessons
-    1. **Transition Penalty as a Rubber Band**: The logarithmic penalty parameter $\alpha$ acts like mechanical spring stiffness. If $\alpha$ is too high ($\ge 500$), the tracker is virtually rigid and fails to adapt to human drift. If $\alpha$ is too low ($\le 10$), the tracker chases secondary off-beat snares and 16th-note fills.
-    2. **Non-Causality vs. Live DJ Hardware**: DP trellis requires a forward pass $D[t]$ followed by backwards traceback $P[t]$, making it an offline, non-causal algorithm. Live DJ hardware (Pioneer CDJ / Rekordbox performance mode) cannot run backwards traceback on live audio; they use causal phase-locked loops (PLL) with inertia buffers instead.
-    """)
+def render_part4_lessons(mo, theory_dir):
+    mo.md((theory_dir / "part4_lessons.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part4_trade_offs(mo):
-    mo.md(r"""
-    ### D: Parameter Trade-Offs
-    - **Transition Weight ($\alpha \approx 50\text{–}100$)**: Balances local transient fidelity against global tempo stability.
-    - **Search Window ($[\tau_0 / 2, 2\tau_0]$)**: Restricting predecessor search to half-beat and double-beat bounds prevents traceback cycles from skipping entire beats or latching onto sub-beat subdivisions.
-    """)
+def render_part4_trade_offs(mo, theory_dir):
+    mo.md((theory_dir / "part4_trade_offs.md").read_text(encoding="utf-8"))
     return
 
 
