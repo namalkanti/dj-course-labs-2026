@@ -126,99 +126,45 @@ def render_part1_overview(mo, theory_dir):
 
 
 @app.cell(hide_code=True)
+def transient_demo_audio(np):
+    from dj_dsp.synth import _synth_hihat, _synth_kick_drum
+
+    demo_fs = 44100
+    demo_audio = np.zeros(int(0.8 * demo_fs), dtype=np.float32)
+    _kick = _synth_kick_drum(demo_fs)
+    _hihat = _synth_hihat(demo_fs)
+    demo_audio[:len(_kick)] += _kick * 0.9
+    _start = int(0.25 * demo_fs)
+    demo_audio[_start:_start + len(_hihat)] += _hihat * 0.7
+    return demo_audio, demo_fs
+
+
+@app.cell(hide_code=True)
 def render_part1_overview_figure(
     compute_halfwave_rectified_flux,
     compute_magnitude_spectrogram,
+    demo_audio,
+    demo_fs,
     mo,
     np,
     pad_signal_centered,
     segment_stft_windows,
 ):
-    import io as _io
-    import matplotlib.pyplot as _plt
+    from dj_dsp.timing_plotting import plot_spectral_flux_overview
+    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
-    from dj_dsp.synth import _synth_hihat, _synth_kick_drum
-
-    _fs = 44100
+    _fs = demo_fs
     _n_fft = 2048
     _hop = 512
-    _dur = 0.8
-    _tot = int(_dur * _fs)
-    _sig = np.zeros(_tot, dtype=np.float32)
 
-    _k = _synth_kick_drum(_fs)
-    _h = _synth_hihat(_fs)
-    _sig[: min(len(_k), _tot)] += _k[: min(len(_k), _tot)] * 0.9
-
-    _h_start = int(0.25 * _fs)
-    _h_end = min(_h_start + len(_h), _tot)
-    _sig[_h_start:_h_end] += _h[: _h_end - _h_start] * 0.7
-
-    _padded = pad_signal_centered(_sig, n_fft=_n_fft)
+    _padded = pad_signal_centered(demo_audio, n_fft=_n_fft)
     _windows = segment_stft_windows(_padded, frame_length=_n_fft, hop_length=_hop)
     _mag = compute_magnitude_spectrogram(_windows, n_fft=_n_fft)
     _log = np.log1p(100.0 * _mag)
 
-    _n_frames = _mag.shape[0]
-    _times = (np.arange(_n_frames) * _hop) / _fs
-    _bins = np.fft.rfftfreq(_n_fft, 1.0 / _fs)
-    _max_k = int(np.searchsorted(_bins, 12000.0))
-
-    _diff = np.diff(_log, axis=0)
-    _raw_delta = np.concatenate([[0.0], np.sum(_diff, axis=1)])
     _rect_flux = compute_halfwave_rectified_flux(_mag)
 
-    _fig, (_ax_s, _ax_f) = _plt.subplots(2, 1, figsize=(10, 5.0), sharex=True, gridspec_kw={"height_ratios": [1.4, 1]})
-
-    _ax_s.imshow(
-        _log[:, :_max_k].T,
-        origin="lower",
-        aspect="auto",
-        extent=[_times[0], _times[-1], _bins[0] / 1000.0, _bins[_max_k] / 1000.0],
-        cmap="magma",
-    )
-    _ax_s.set_ylabel("Frequency (kHz)", fontsize=9)
-    _ax_s.set_title("Log-Magnitude Spectrogram: Frequency Appearance & Decay", fontsize=10, fontweight="bold")
-    _ax_s.axvline(0.0, color="cyan", linestyle="--", alpha=0.7, label="Kick attack (t=0.0s)")
-    _ax_s.axvline(0.25, color="yellow", linestyle="--", alpha=0.7, label="Hi-hat attack (t=0.25s)")
-    _ax_s.annotate(
-        "1 & 2: Hi-hat excites\nnew high frequencies",
-        xy=(0.25, 6.0),
-        xytext=(0.38, 8.5),
-        arrowprops={"facecolor": "white", "shrink": 0.05, "width": 1.5, "headwidth": 6},
-        color="white",
-        fontsize=8.5,
-        fontweight="bold",
-        bbox={"boxstyle": "round,pad=0.3", "fc": "#222222", "ec": "white", "alpha": 0.9},
-    )
-    _ax_s.annotate(
-        "4: Decaying tail\n(energy dropping)",
-        xy=(0.30, 4.5),
-        xytext=(0.46, 3.5),
-        arrowprops={"facecolor": "#ff7777", "shrink": 0.05, "width": 1.5, "headwidth": 6},
-        color="#ffcccc",
-        fontsize=8.5,
-        bbox={"boxstyle": "round,pad=0.3", "fc": "#331111", "ec": "#ff7777", "alpha": 0.9},
-    )
-    _ax_s.legend(loc="upper right", fontsize=8, framealpha=0.7)
-
-    _ax_f.plot(_times, _raw_delta, color="#888888", linestyle=":", label=r"Raw difference $\sum_k \Delta$ (includes negative decay)")
-    _ax_f.fill_between(_times, 0, _rect_flux, color="#00dd88", alpha=0.45, label=r"3 & 4: Rectified Flux $\sum_k \max(0, \Delta)$ (clamped to 0)")
-    _ax_f.plot(_times, _rect_flux, color="#00dd88", lw=2)
-    _ax_f.axhline(0.0, color="#555555", lw=0.8, linestyle="-")
-    _ax_f.set_ylabel("Spectral Flux", fontsize=9)
-    _ax_f.set_xlabel("Time (seconds)", fontsize=9)
-    _ax_f.set_xlim(_times[0], _times[-1])
-    _ax_f.set_title("3 & 4: Sum Across Bins + Clamping Negative Decay to Zero", fontsize=10, fontweight="bold")
-    _ax_f.legend(loc="upper right", fontsize=8, framealpha=0.8)
-
-    _fig.tight_layout()
-    _buf = _io.BytesIO()
-    _fig.savefig(_buf, format="png", dpi=160, bbox_inches="tight")
-    _plt.close(_fig)
-    _buf.seek(0)
-
-    mo.image(_buf.read(), rounded=True)
+    mo.image(_fig_to_image(plot_spectral_flux_overview(_log, _fs, _n_fft, _hop, _rect_flux), dpi=160), rounded=True)
     return
 
 
@@ -304,6 +250,8 @@ def part1_tradeoff_controls(mo):
 def render_part1_tradeoff_interactive(
     compute_halfwave_rectified_flux,
     compute_magnitude_spectrogram,
+    demo_audio,
+    demo_fs,
     hop_length_slider,
     mo,
     n_fft_selector,
@@ -311,12 +259,10 @@ def render_part1_tradeoff_interactive(
     pad_signal_centered,
     segment_stft_windows,
 ):
-    import io as _io
-    import matplotlib.pyplot as _plt
+    from dj_dsp.timing_plotting import plot_stft_tradeoff
+    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
-    from dj_dsp.synth import _synth_hihat, _synth_kick_drum
-
-    _fs = 44100
+    _fs = demo_fs
     _N = int(n_fft_selector.value)
     _H = int(hop_length_slider.value)
 
@@ -325,24 +271,11 @@ def render_part1_tradeoff_interactive(
     _step_ms = (_H / _fs) * 1000.0
     _fps = _fs / _H
 
-    _tot = int(0.8 * _fs)
-    _sig = np.zeros(_tot, dtype=np.float32)
-    _k = _synth_kick_drum(_fs)
-    _h = _synth_hihat(_fs)
-    _sig[: min(len(_k), _tot)] += _k[: min(len(_k), _tot)] * 0.9
-    _hs = int(0.25 * _fs)
-    _he = min(_hs + len(_h), _tot)
-    _sig[_hs:_he] += _h[: _he - _hs] * 0.7
-
-    _padded = pad_signal_centered(_sig, n_fft=_N)
+    _padded = pad_signal_centered(demo_audio, n_fft=_N)
     _win = segment_stft_windows(_padded, frame_length=_N, hop_length=_H)
     _mag = compute_magnitude_spectrogram(_win, n_fft=_N)
     _log = np.log1p(100.0 * _mag)
     _flux = compute_halfwave_rectified_flux(_mag)
-
-    _times = (np.arange(_mag.shape[0]) * _H) / _fs
-    _bins = np.fft.rfftfreq(_N, 1.0 / _fs)
-    _max_k = int(np.searchsorted(_bins, 12000.0))
 
     _card = mo.md(f"""
     **Current Physical Resolution:**
@@ -350,32 +283,7 @@ def render_part1_tradeoff_interactive(
     - Frame Step: `{_step_ms:.1f} ms` | Envelope Frame Rate: `{_fps:.1f} fps`
     """)
 
-    _fig, (_ax_s, _ax_f) = _plt.subplots(1, 2, figsize=(11, 3.6))
-    _ax_s.imshow(
-        _log[:, :_max_k].T,
-        origin="lower",
-        aspect="auto",
-        extent=[_times[0], _times[-1], _bins[0] / 1000.0, _bins[_max_k] / 1000.0],
-        cmap="magma",
-    )
-    _ax_s.set_title(f"Spectrogram (N={_N})", fontsize=10, fontweight="bold")
-    _ax_s.set_ylabel("Frequency (kHz)", fontsize=9)
-    _ax_s.set_xlabel("Time (s)", fontsize=9)
-
-    _ax_f.plot(_times, _flux, color="#00dd88", lw=2)
-    _ax_f.fill_between(_times, 0, _flux, color="#00dd88", alpha=0.35)
-    _ax_f.set_title(f"1D Onset Envelope (H={_H})", fontsize=10, fontweight="bold")
-    _ax_f.set_xlabel("Time (s)", fontsize=9)
-    _ax_f.set_ylabel("Flux Strength", fontsize=9)
-    _ax_f.grid(True, linestyle=":", alpha=0.5)
-
-    _fig.tight_layout()
-    _buf = _io.BytesIO()
-    _fig.savefig(_buf, format="png", dpi=160, bbox_inches="tight")
-    _plt.close(_fig)
-    _buf.seek(0)
-
-    mo.vstack([_card, mo.image(_buf.read(), rounded=True)])
+    mo.vstack([_card, mo.image(_fig_to_image(plot_stft_tradeoff(_log, _fs, _N, _H, _flux), dpi=160), rounded=True)])
     return
 
 
@@ -403,8 +311,8 @@ def render_part2_overview_figure(
     pad_signal_centered,
     segment_stft_windows,
 ):
-    import io as _io
-    import matplotlib.pyplot as _plt
+    from dj_dsp.timing_plotting import plot_autocorrelation_overview
+    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     from dj_dsp.synth import _normalize_peak, _overlay_drum_hit, _synth_kick_drum
 
@@ -423,60 +331,8 @@ def render_part2_overview_figure(
     _flux = compute_halfwave_rectified_flux(compute_magnitude_spectrogram(_win, n_fft=DEFAULT_N_FFT))
     _autocorr = autocorrelate_wiener_khinchin(_flux)
 
-    _n_crop = int(2.0 * _fs / DEFAULT_HOP_LENGTH)
-    _tc, _fc = (np.arange(_n_crop) * DEFAULT_HOP_LENGTH) / _fs, _flux[:_n_crop]
-    _norm = np.max(_fc) if np.max(_fc) > 0 else 1.0
-    _b_lag = int(np.round(_b_sec * _fs / DEFAULT_HOP_LENGTH))
-    _w_lag = int(_b_lag * 0.40)
-
-    _fw = np.pad(_fc[:-_w_lag], (_w_lag, 0)) if _w_lag < len(_fc) else np.zeros_like(_fc)
-    _fc_aligned = np.pad(_fc[:-_b_lag], (_b_lag, 0)) if _b_lag < len(_fc) else np.zeros_like(_fc)
-
-    _fig, (_ax_a, _ax_c) = _plt.subplots(2, 1, figsize=(10, 4.8), gridspec_kw={"height_ratios": [1.1, 1]})
-
-    _ax_a.plot(_tc, _fc / _norm + 2.2, color="#00dd88", lw=1.8, label="Original Onset Flux $e(t)$")
-    _ax_a.plot(_tc, _fw / _norm + 1.1, color="#ff4444", linestyle="--", lw=1.5, label="Delayed $e(t - \\tau)$ arbitrary (misaligned)")
-    _ax_a.plot(_tc, _fc_aligned / _norm, color="#0088ff", lw=1.8, label="Delayed $e(t - \\tau_0)$ Beat Period (aligned)")
-    _ax_a.set(
-        title="1. Physical Intuition: Sliding Spikes Against Themselves",
-        xlabel=r"Time $t$ (in multiples of beat period $\tau_0$)",
-        xlim=(0, 2.0),
-        yticks=[0.5, 1.6, 2.7],
-        xticks=[0, 0.5 * _b_sec, _b_sec, 1.5 * _b_sec, 2 * _b_sec, 2.5 * _b_sec, 3 * _b_sec, 3.5 * _b_sec, 4 * _b_sec],
-    )
-    _ax_a.set_xticklabels(["0", r"$0.5\tau_0$", r"$\tau_0$", r"$1.5\tau_0$", r"$2\tau_0$", r"$2.5\tau_0$", r"$3\tau_0$", r"$3.5\tau_0$", r"$4\tau_0$"], fontsize=9)
-    _ax_a.set_yticklabels([r"$\tau = \tau_0$", r"$\tau \neq \tau_0$", r"$\tau = 0$"], fontsize=9)
-    _ax_a.legend(loc="upper right", fontsize=8, framealpha=0.8)
-    _ax_a.grid(True, linestyle=":", alpha=0.4)
-
-    _max_lag = int(1.6 * _fs / DEFAULT_HOP_LENGTH)
-    _lt = (np.arange(_max_lag) * DEFAULT_HOP_LENGTH) / _fs
-    _d_norm = _autocorr[:_max_lag] / np.max(_autocorr[10:_max_lag])
-
-    _ax_c.plot(_lt, _d_norm, color="#222222", lw=2, label="Autocorrelation $R(\\tau)$")
-    _ax_c.fill_between(_lt, 0, np.maximum(0, _d_norm), color="#6c5ce7", alpha=0.25)
-    _ax_c.axvline(_b_sec, color="#0088ff", linestyle="--", lw=2.0, label=f"Beat Lag $\\tau_0$ ({_bpm:.0f} BPM)")
-    _ax_c.axvline(_b_sec * 2, color="#e17055", linestyle=":", lw=1.6, label=f"2-Beat Harmonic $2\\tau_0$ ({_bpm / 2:.0f} BPM)")
-    _ax_c.axvline(_b_sec * 3, color="#a29bfe", linestyle=":", lw=1.4, label=f"3-Beat Harmonic $3\\tau_0$ ({_bpm / 3:.0f} BPM)")
-    _ax_c.axhline(0.0, color="#888888", lw=0.8, linestyle="-")
-    _ax_c.set(
-        title=r"2. Autocorrelation $R(\tau)$: Global Peak Identifies Fundamental Tempo",
-        xlabel=r"Lag Offset ($\tau$ normalized to beat period $\tau_0$)",
-        ylabel="Correlation Strength",
-        xlim=(0.1, _lt[-1]),
-        ylim=(-0.2, 1.25),
-        xticks=[0.5 * _b_sec, _b_sec, 1.5 * _b_sec, 2 * _b_sec, 2.5 * _b_sec, 3 * _b_sec],
-    )
-    _ax_c.set_xticklabels([r"$0.5\tau_0$", r"$\tau_0$", r"$1.5\tau_0$", r"$2\tau_0$", r"$2.5\tau_0$", r"$3\tau_0$"], fontsize=9)
-    _ax_c.legend(loc="upper right", fontsize=8, framealpha=0.8)
-    _ax_c.grid(True, linestyle=":", alpha=0.4)
-
-    _fig.tight_layout()
-    _buf = _io.BytesIO()
-    _fig.savefig(_buf, format="png", dpi=160, bbox_inches="tight")
-    _plt.close(_fig)
-    _buf.seek(0)
-    mo.image(_buf.read(), rounded=True)
+    _fig = plot_autocorrelation_overview(_flux, _autocorr, _fs, DEFAULT_HOP_LENGTH, _bpm)
+    mo.image(_fig_to_image(_fig, dpi=160), rounded=True)
     return
 
 
@@ -607,8 +463,8 @@ def render_part4_overview(mo, theory_dir):
 
 @app.cell(hide_code=True)
 def render_part4_overview_figure(mo, np):
-    import io as _io
-    import matplotlib.pyplot as _plt
+    from dj_dsp.timing_plotting import plot_beat_alignment_overview
+    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
 
     _fs = 100
     _t = np.linspace(0, 2.5, 250)
@@ -624,57 +480,7 @@ def render_part4_overview_figure(mo, np):
     _sync_idx = int(0.96 * _fs)
     _flux[_sync_idx - 1 : _sync_idx + 2] += [0.35, 0.90, 0.25]
 
-    _fig, (_ax1, _ax2, _ax3) = _plt.subplots(3, 1, figsize=(10, 6.8), gridspec_kw={"height_ratios": [1, 1, 1]})
-
-    # 1. Failure Modes
-    _ax1.plot(_t, _flux, color="#2d3436", lw=1.5, label="Onset Envelope $O[t]$")
-    for _i, _rg in enumerate([0.20 + _m * 0.50 for _m in range(5)]):
-        _ax1.axvline(_rg, color="#d63031", linestyle="--", lw=1.6, label="Rigid Grid ($t_0 + m\\tau_0$)" if _i == 0 else "")
-
-    _ax1.annotate("Rigid grid drifts\ninto silence", xy=(1.70, 0.1), xytext=(1.50, 0.65), arrowprops={"arrowstyle": "->", "color": "#d63031", "lw": 1.4}, fontsize=8, color="#d63031", fontweight="bold")
-    _ax1.annotate("Greedy picker lured by\nloud offbeat fill", xy=(0.96, 0.92), xytext=(0.80, 1.25), arrowprops={"arrowstyle": "->", "color": "#e17055", "lw": 1.4}, fontsize=8, color="#d63031", fontweight="bold")
-    _ax1.set(title="1. Failure Modes: Rigid Grid Drifts; Greedy Picking Gets Trapped by Offbeat", ylabel="Onset Strength", ylim=(-0.05, 1.55), xlim=(0, 2.5))
-    _ax1.legend(loc="upper right", fontsize=8, framealpha=0.8)
-    _ax1.grid(True, linestyle=":", alpha=0.4)
-
-    # 2. Ellis DP Solution
-    _ax2.plot(_t, _flux, color="#2d3436", lw=1.5, label="Onset Envelope $O[t]$")
-    for _i, _b in enumerate(_beats):
-        _val = _flux[int(_b * _fs)]
-        _ax2.plot([_b, _b], [0, _val], color="#0984e3", lw=2.2)
-        _ax2.plot(_b, _val, "o", color="#0984e3", markersize=7, label="DP Beat Track" if _i == 0 else "")
-
-    for _i in range(len(_beats) - 1):
-        _b1, _b2 = _beats[_i], _beats[_i + 1]
-        _ax2.annotate("", xy=(_b2, 1.15), xytext=(_b1, 1.15), arrowprops={"arrowstyle": "<->", "color": "#6c5ce7", "lw": 1.5})
-        _ax2.text((_b1 + _b2) / 2, 1.22, f"$\\tau={_b2 - _b1:.2f}s$", ha="center", fontsize=7.5, color="#6c5ce7", fontweight="bold")
-
-    _ax2.set(title=r"2. Ellis DP Solution: Balances Local Reward $O[t]$ vs. Elastic Penalty", xlabel="Time (seconds)", ylabel="Onset Strength", ylim=(-0.05, 1.55), xlim=(0, 2.5))
-    _ax2.legend(loc="upper right", fontsize=8, framealpha=0.8)
-    _ax2.grid(True, linestyle=":", alpha=0.4)
-
-    # 3. Log-Quadratic Penalty Curve (Explaining Offbeat Rejection)
-    _tau_0 = 0.50
-    _tau_sweep = np.linspace(0.20, 1.05, 250)
-    _penalty = 2.0 * (np.log2(_tau_sweep / _tau_0)) ** 2
-    _pen_off = 2.0 * (np.log2(0.26 / _tau_0)) ** 2
-    _pen_true = 2.0 * (np.log2(0.53 / _tau_0)) ** 2
-
-    _ax3.plot(_tau_sweep, _penalty, color="#d63031", lw=2.0, label=r"Spring Penalty $\alpha (\log_2 \tau / \tau_0)^2$")
-    _ax3.fill_between(_tau_sweep, 0, _penalty, color="#d63031", alpha=0.08)
-    _ax3.plot(0.26, _pen_off, "s", color="#e17055", markersize=8, label=f"Offbeat Candidate ($\\tau=0.26s$): Penalty = {_pen_off:.2f} (Rejected)")
-    _ax3.plot(0.53, _pen_true, "o", color="#00b894", markersize=8, label=f"True Next Beat ($\\tau=0.53s$): Penalty = {_pen_true:.3f} (Accepted)")
-    _ax3.axvline(_tau_0, color="#0984e3", linestyle="--", lw=1.2, label=r"Prior Beat Interval $\tau_0 = 0.50s$")
-    _ax3.set(title=r"3. The Penalty Wall: Why DP Rejects the Syncopated Offbeat", xlabel=r"Candidate Lag Offset $\tau$ from Previous Beat (seconds)", ylabel="Spring Penalty Cost", xlim=(0.20, 1.05), ylim=(-0.1, 2.5))
-    _ax3.legend(loc="upper right", fontsize=8, framealpha=0.8)
-    _ax3.grid(True, linestyle=":", alpha=0.4)
-
-    _fig.tight_layout()
-    _buf = _io.BytesIO()
-    _fig.savefig(_buf, format="png", dpi=160, bbox_inches="tight")
-    _plt.close(_fig)
-    _buf.seek(0)
-    mo.image(_buf.read(), rounded=True)
+    mo.image(_fig_to_image(plot_beat_alignment_overview(_t, _flux, _beats, _fs), dpi=160), rounded=True)
     return
 
 
@@ -810,67 +616,9 @@ def part5_interactive_dashboard(
     tempo,
 ):
     import io as _io
-    import matplotlib.pyplot as _plt
+    from dj_dsp.timing_plotting import plot_timing_dashboard
+    from dj_dsp.utils.lab import fig_to_image as _fig_to_image
     import soundfile as _sf
-
-    def _render_plots() -> mo.Html:
-        fig, (ax_time, ax_lag) = _plt.subplots(
-            2, 1, figsize=(10, 6.2), gridspec_kw={"height_ratios": [1, 1]}
-        )
-        t_audio = np.linspace(0, len(audio) / audio_fs, len(audio))
-        ax_time.plot(t_audio, audio, color="#b2bec3", alpha=0.6, lw=0.8, label="Waveform $x(t)$")
-        ax_flux = ax_time.twinx()
-        ax_flux.plot(onset.times, onset.values, color="#e17055", lw=1.6, label="Spectral Flux $SF[n]$")
-        ax_flux.set_ylabel("Onset Flux", color="#d63031")
-        ax_flux.tick_params(axis="y", labelcolor="#d63031")
-
-        beat_sec = 60.0 / max(1.0, tempo.bpm)
-        for idx, t_grid in enumerate(np.arange(0.0, min(4.0, t_audio[-1]), beat_sec)):
-            ax_time.axvline(
-                t_grid, color="#0984e3", linestyle="--", alpha=0.5, lw=1.2,
-                label="Grid (BPM Interval)" if idx == 0 else "",
-            )
-        ax_time.set(
-            title="1. Waveform, Half-Wave Rectified Spectral Flux Transients & Estimated Beat Grid",
-            xlabel="Time (seconds)", ylabel="Audio Amplitude", xlim=(0, 4.0), ylim=(-1.05, 1.05),
-        )
-        ax_time.legend(loc="upper right", fontsize=8, framealpha=0.8)
-        ax_time.grid(True, linestyle=":", alpha=0.3)
-
-        raw_autocorr = autocorrelate_wiener_khinchin(onset.values)
-        lags = np.arange(len(raw_autocorr))
-        unbiased_autocorr = raw_autocorr / np.maximum(1, len(onset.values) - lags)
-        if unbiased_autocorr[0] > 0:
-            unbiased_autocorr = unbiased_autocorr / unbiased_autocorr[0]
-
-        tau_0 = tempo.beat_interval_frames
-        max_lag_disp = min(len(lags) - 1, int(tau_0 * 5.2))
-        ax_lag.plot(lags[1:max_lag_disp], unbiased_autocorr[1:max_lag_disp], color="#2d3436", lw=1.5, label="Unbiased Autocorr $R_{norm}(\\tau)$")
-
-        harmonics = [
-            (tau_0, r"$1\times \tau_0$ (Beat)", "#00b894", "-"),
-            (2 * tau_0, r"$2\times \tau_0$", "#74b9ff", ":"),
-            (3 * tau_0, r"$3\times \tau_0$ (3/4 Bar)", "#e17055", "--"),
-            (4 * tau_0, r"$4\times \tau_0$ (4/4 Bar)", "#6c5ce7", "-."),
-        ]
-        for lag_val, lbl, col, ls in harmonics:
-            if lag_val < len(unbiased_autocorr):
-                ax_lag.axvline(lag_val, color=col, linestyle=ls, lw=1.5, label=lbl)
-                ax_lag.plot(lag_val, unbiased_autocorr[lag_val], "o", color=col, markersize=6)
-
-        ax_lag.set(
-            title=r"2. Autocorrelation Lag Spectrum: Metric Harmonics ($\tau_0, 2\tau_0, 3\tau_0, 4\tau_0$)",
-            xlabel="Lag (analysis frames)", ylabel="Normalized Correlation", xlim=(0, max_lag_disp),
-        )
-        ax_lag.legend(loc="upper right", fontsize=8, framealpha=0.8)
-        ax_lag.grid(True, linestyle=":", alpha=0.3)
-
-        fig.tight_layout()
-        img_buf = _io.BytesIO()
-        fig.savefig(img_buf, format="png", dpi=160, bbox_inches="tight")
-        _plt.close(fig)
-        img_buf.seek(0)
-        return mo.image(img_buf.read(), rounded=True)
 
     def _make_metric_cards() -> mo.Html:
         high_conf = 0.7
@@ -892,7 +640,9 @@ def part5_interactive_dashboard(
     wav_buf.seek(0)
     player = mo.audio(src=wav_buf.read())
 
-    dashboard = mo.vstack([player, _make_metric_cards(), _render_plots()], gap=1.5)
+    _raw_autocorr = autocorrelate_wiener_khinchin(onset.values)
+    _fig = plot_timing_dashboard(audio, audio_fs, onset, tempo, _raw_autocorr)
+    dashboard = mo.vstack([player, _make_metric_cards(), mo.image(_fig_to_image(_fig, dpi=160), rounded=True)], gap=1.5)
     dashboard
     return
 
