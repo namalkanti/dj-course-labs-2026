@@ -124,7 +124,7 @@ def render_part1_heading(mo):
 @app.cell(hide_code=True)
 def render_part1_overview(mo):
     mo.md(r"""
-    ### I-A: High-Level Overview
+    ### A: High-Level Overview
 
     To detect musical tempo and rhythm, we first isolate new sounds (kick onsets, snare hits, hi-hat taps) at the time they are introduced from continuous audio:
 
@@ -243,7 +243,7 @@ def render_part1_overview_figure(
 @app.cell(hide_code=True)
 def render_part1_theory(mo):
     mo.md(r"""
-    ### I-B: Mathematics
+    ### B: Mathematics
 
     To locate rhythmic events in raw continuous audio, we extract a 1D **onset strength envelope** $SF(n)$ using the Short-Time Fourier Transform (STFT).
 
@@ -327,9 +327,9 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part1_learnings(mo):
+def render_part1_lessons(mo):
     mo.md(r"""
-    ### I-C: Personal Analysis & Learnings
+    ### C: Personal Analysis & Lessons
     1. **Log Dynamic Range Compression is Essential**: Without logarithmic compression ($\log(1 + 100 \cdot |X|)$), kick drum energy dwarfs snares and cymbals 100:1. The autocorrelation would lock onto 2-beat kick intervals instead of human-perceived pulse.
     2. **Centered Framing**: Centering the first STFT window at $t=0$ with reflection padding ensures that sharp attack transients occurring at the exact start of a track are not truncated.
     """)
@@ -339,7 +339,7 @@ def render_part1_learnings(mo):
 @app.cell(hide_code=True)
 def render_part1_trade_offs(mo):
     mo.md(r"""
-    ### I-D: Parameter Trade-Offs
+    ### D: Parameter Trade-Offs
     - **Window Length ($N=2048 \approx 46.4\text{ ms}$)**: Balances frequency resolution ($\approx 21.5\text{ Hz}$) needed to resolve sub-bass vs time smearing.
     - **Hop Length ($H=512 \approx 11.6\text{ ms}$)**: Frame rate of $\approx 86.13\text{ fps}$ provides sub-12ms temporal accuracy, well within the $\sim 20\text{–}30\text{ ms}$ perceptual human threshold for rhythmic synchronization.
     """)
@@ -460,7 +460,7 @@ def render_part2_heading(mo):
 @app.cell(hide_code=True)
 def render_part2_overview(mo):
     mo.md(r"""
-    ### II-A: High-Level Overview
+    ### A: High-Level Overview
     Once we have the spectral flux showing when new sounds are introduced, we want to find the tempo (BPM).
 
     A naive approach would be to measure the time distance between adjacent spikes. But in real music, that fails immediately:
@@ -566,7 +566,7 @@ def render_part2_overview_figure(
 @app.cell(hide_code=True)
 def render_part2_theory(mo):
     mo.md(r"""
-    ### II-B: Mathematics
+    ### B: Mathematics
 
     The inter-beat period corresponds to the offset (lag $\tau$) that produces the strongest peak in the onset envelope's autocorrelation $R(\tau)$.
 
@@ -653,9 +653,9 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part2_learnings(mo):
+def render_part2_lessons(mo):
     mo.md(r"""
-    ### II-C: Personal Analysis & Learnings
+    ### C: Personal Analysis & Lessons
     **Priors vs. Pure Physics on Real Audio (DragonForce vs. CloZee)**:
     - On *CloZee – Secret Place* (92.3 BPM downtempo), raw unweighted autocorrelation and prior-weighted autocorrelation agree identically at 92.29 BPM in 4/4 meter.
     - On *DragonForce – Through The Fire And Flames* (200 BPM power metal), unweighted raw autocorrelation correctly captures the true 200 BPM double-kick fundamental as peak #1 ($1.88 \times 10^7$). However, librosa's built-in 120 BPM log-normal prior penalizes 200 BPM and forces the estimate down to 132.5 BPM (triplet sweep-picking harmonic).
@@ -667,7 +667,7 @@ def render_part2_learnings(mo):
 @app.cell(hide_code=True)
 def render_part2_trade_offs(mo):
     mo.md(r"""
-    ### II-D: Parameter Trade-Offs
+    ### D: Parameter Trade-Offs
     - **Search Bounds ($[\text{min\_bpm}, \text{max\_bpm}] = [60, 200]$)**: Restricts the lag search window. If `min_bpm` is set too low ($< 40$), the peak picker risks locking onto 2-bar or 4-bar phrase cycles. If `max_bpm` is set too high ($> 240$), 16th-note drum rolls can trigger octave-doubling errors.
     - **Prior Width ($\sigma_{\text{oct}} = 1.0$)**: Controls selectivity. A narrower prior ($\sigma=0.5$) aggressively forces dance tempos toward 120 BPM, while a wider prior ($\sigma \ge 1.5$) behaves almost like unweighted physical correlation.
     """)
@@ -685,7 +685,7 @@ def render_part3_heading(mo):
 @app.cell(hide_code=True)
 def render_part3_overview(mo):
     mo.md(r"""
-    ### III-A: High-Level Overview
+    ### A: High-Level Overview
     Once we know the beat interval $\tau_0$, how do we know if it's a **4/4 dance track** or a **3/4 waltz**?
 
     Musical bars start on a **downbeat** (beat 1), which carries the heaviest physical hit (kick accent, bass note change):
@@ -700,7 +700,7 @@ def render_part3_overview(mo):
 @app.cell(hide_code=True)
 def render_part3_theory(mo):
     mo.md(r"""
-    ### III-B: Mathematics
+    ### B: Mathematics
 
     ---
 
@@ -777,9 +777,9 @@ def _(
 
 
 @app.cell(hide_code=True)
-def render_part3_learnings(mo):
+def render_part3_lessons(mo):
     mo.md(r"""
-    ### III-C: Personal Analysis & Learnings
+    ### C: Personal Analysis & Lessons
     1. **Unbiased Normalization is Mandatory**: Without dividing by $(N - \tau)$, the linear window decay penalizes $4\tau_0$ more than $3\tau_0$, biasing the ratio downward and occasionally causing syncopated 4/4 tracks to be misclassified as 3/4.
     2. **Discrete Frame Quantization**: At high frame rates or non-integer BPMs, discrete frame rounding can split energy between two adjacent bins. Gaussian smoothing ($\sigma=1.2$) bridges this discrete sampling gap without flattening distinct harmonic peaks.
     """)
@@ -789,7 +789,7 @@ def render_part3_learnings(mo):
 @app.cell(hide_code=True)
 def render_part3_trade_offs(mo):
     mo.md(r"""
-    ### III-D: Parameter Trade-Offs
+    ### D: Parameter Trade-Offs
     - **Tolerance Margin ($\epsilon = 0.05$)**: Requires a $5\%$ energy difference between 4-beat and 3-beat peaks before making a confident call. A smaller $\epsilon$ risks flipping on polyrhythmic snares; a larger $\epsilon$ leaves legitimate subtle waltzes unclassified.
     - **Search Window Radius ($r = 0.125 \cdot \tau_0$)**: Allows $\pm 1/8\text{th}$ beat flexibility for swing and slight tempo variations while preventing overlap between the 3-beat and 4-beat search windows.
     """)
@@ -807,7 +807,7 @@ def render_part4_heading(mo):
 @app.cell(hide_code=True)
 def render_part4_overview(mo):
     mo.md(r"""
-    ### IV-A: High-Level Overview
+    ### A: High-Level Overview
     Section II gave us the **global average tempo** $\tau_0$. But applying a single rigid grid ($t_m = t_0 + m \cdot \tau_0$) fails on real music:
 
     - **Tempo Drift**: Live drummers, analog vinyl, and tempo ramps speed up and slow down. A rigid grid drifts completely out of phase within a few bars.
@@ -896,7 +896,7 @@ def render_part4_overview_figure(mo, np):
 @app.cell(hide_code=True)
 def render_part4_theory(mo):
     mo.md(r"""
-    ### IV-B: Mathematics
+    ### B: Mathematics
 
     ---
 
@@ -949,9 +949,9 @@ def _(OnsetEnvelope, TemporalBeatAlignment):
 
 
 @app.cell(hide_code=True)
-def render_part4_learnings(mo):
+def render_part4_lessons(mo):
     mo.md(r"""
-    ### IV-C: Personal Analysis & Learnings
+    ### C: Personal Analysis & Lessons
     1. **Transition Penalty as a Rubber Band**: The logarithmic penalty parameter $\alpha$ acts like mechanical spring stiffness. If $\alpha$ is too high ($\ge 500$), the tracker is virtually rigid and fails to adapt to human drift. If $\alpha$ is too low ($\le 10$), the tracker chases secondary off-beat snares and 16th-note fills.
     2. **Non-Causality vs. Live DJ Hardware**: DP trellis requires a forward pass $D[t]$ followed by backwards traceback $P[t]$, making it an offline, non-causal algorithm. Live DJ hardware (Pioneer CDJ / Rekordbox performance mode) cannot run backwards traceback on live audio; they use causal phase-locked loops (PLL) with inertia buffers instead.
     """)
@@ -961,7 +961,7 @@ def render_part4_learnings(mo):
 @app.cell(hide_code=True)
 def render_part4_trade_offs(mo):
     mo.md(r"""
-    ### IV-D: Parameter Trade-Offs
+    ### D: Parameter Trade-Offs
     - **Transition Weight ($\alpha \approx 50\text{–}100$)**: Balances local transient fidelity against global tempo stability.
     - **Search Window ($[\tau_0 / 2, 2\tau_0]$)**: Restricting predecessor search to half-beat and double-beat bounds prevents traceback cycles from skipping entire beats or latching onto sub-beat subdivisions.
     """)
