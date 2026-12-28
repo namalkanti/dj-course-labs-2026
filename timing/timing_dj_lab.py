@@ -1,75 +1,85 @@
+# pyright: reportInvalidTypeForm=false
+
 import marimo
 
 __generated_with = "0.25.1"
 app = marimo.App(width="medium")
 
+# --- Module-Level Constants & Physical Parameters ---
+DEFAULT_FS = 44100
+DEFAULT_HOP_LENGTH = 512
+DRIFT_TRAINWRECK_PHASE_THRESHOLD = 0.25  # Beats of phase drift before flamming/trainwreck occurs
+DRIFT_BPM_SPREAD_THRESHOLD = 0.8         # BPM (P95 - P5) threshold for dynamic grid trigger
+
 
 @app.cell(hide_code=True)
 def init_marimo():
-    import io
-    import inspect
+    from pathlib import Path
+
+    import librosa
     import marimo as mo
     import matplotlib.pyplot as plt
     import numpy as np
 
-    from dj_dsp.synth import generate_synthetic_beat
+    from dj_dsp.synth import generate_tempo_drift_beat
     from dj_dsp.timing_librosa import LIBROSA_BACKEND
-    from dj_dsp.timing_naive import NAIVE_BACKEND
+    from dj_dsp.utils.lab import audio_to_bytes, fig_to_image, parse_audio_upload
 
-    def fig_to_image(fig, dpi=100):
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-        plt.close(fig)
-        buf.seek(0)
-        return mo.image(buf.read(), rounded=True)
-
+    theory_dir = Path(__file__).resolve().parent / "theory" / "dj"
     return (
+        DEFAULT_FS,
+        DEFAULT_HOP_LENGTH,
+        DRIFT_BPM_SPREAD_THRESHOLD,
+        DRIFT_TRAINWRECK_PHASE_THRESHOLD,
         LIBROSA_BACKEND,
-        NAIVE_BACKEND,
+        Path,
+        audio_to_bytes,
         fig_to_image,
-        generate_synthetic_beat,
-        inspect,
+        generate_tempo_drift_beat,
+        librosa,
         mo,
         np,
+        parse_audio_upload,
         plt,
+        theory_dir,
     )
 
 
 @app.cell(hide_code=True)
-def render_header(mo):
-    mo.md(r"""
-    # Timing Lab: Tempo, Meter & Phrase Architecture
-
-    *An interactive digital signal processing lab exploring the DJ timing hierarchy—Beats, Bars, Phrases, and Time Signatures—using Spectral Flux, Envelope Autocorrelation, and Tempograms.*
-    """)
+def render_header(mo, theory_dir):
+    mo.md((theory_dir / "header.md").read_text(encoding="utf-8"))
     return
 
 
 @app.cell(hide_code=True)
-def render_part1_overview(mo):
-    mo.md(r"""
-    ## Part 1: DJ Timing Fundamentals & The Metric Hierarchy
+def render_constants_reference(
+    DEFAULT_FS,
+    DEFAULT_HOP_LENGTH,
+    DRIFT_BPM_SPREAD_THRESHOLD,
+    DRIFT_TRAINWRECK_PHASE_THRESHOLD,
+    mo,
+):
+    mo.md(rf"""
+    ### Named Constants & Analysis Parameters
 
-    In DJing, track structure is organized into a strict hierarchical pyramid:
-    1. **Beats** (Quarter notes): The atomic grid pulses (e.g. 128 BPM = 128 beats/min $\approx 469$ ms per beat).
-    2. **Bars** (Measures): Groupings of beats. In standard electronic music, 1 Bar = 4 Beats (4/4 time signature).
-    3. **Phrases**: Musical blocks of **4 bars (16 beats)** or **8 bars (32 beats)**. Drops, bassline entries, vocal intros, and breakdowns strictly snap to phrase boundaries.
-    4. **Meter / Time Signature**: Simple duple/quadruple ($4/4$) vs triple/compound ($3/4, 6/8$). Mixing a 3/4 track into a 4/4 set causes immediate rhythmic dissonance because phrases do not align.
-
-    ---
-
-    ### The DJ-to-DSP Timing Translation Table
-
-    | DJ Concept | Physical Musical Meaning | DSP / MIR Mathematical Implementation |
+    | Constant | Value | Description & DJ Performance Significance |
     | :--- | :--- | :--- |
-    | **Transient / Attack / "The Hit"** | The percussive attack of a kick, snare, or hi-hat (ignoring decaying/sustained sound) | Positive jump in spectral energy (**Spectral Flux**) with half-wave rectification |
-    | **Track BPM** | Frequency of recurring quarter notes (the pulse you tap your foot to) | Primary lag peak $\tau_{\text{beat}}$ in autocorrelation $R(\tau)$ |
-    | **Beatgrid Phase ("The ONE")**| Alignment of the initial downbeat where the bar begins | Offset $\phi_0$ maximizing cross-correlation with beat pulse train |
-    | **Halftime / Doubletime Glitch**| Rekordbox detecting 70 BPM instead of 140 BPM | Subharmonic / octave ambiguity peak selection ($2\tau_0$ vs $\tau_0$) |
-    | **Meter ($4/4$ vs $3/4$)** | Downbeat every 4 beats (house/techno) vs every 3 beats (waltz) | Energy ratio of autocorrelation peaks: $R(4\tau_0) / R(3\tau_0)$ |
-    | **Syncopation / "Groove" Offbeats**| Accents on weak subdivisions (e.g. 16th notes, the "and" of 2) while leaving main beats empty | High spectral flux on sub-intervals; resolved via multi-bar autocorrelation |
-    | **Phrasing (16/32-Beat Blocks)**| Major section changes, drop transitions, structural energy shifts | Long-lag envelope modulation ($16\tau_0, 32\tau_0$) or novelty curves |
+    | `DEFAULT_FS` | `{DEFAULT_FS}` | Standard sample rate (Hz) for audio synthesis and analysis. |
+    | `DEFAULT_HOP_LENGTH` | `{DEFAULT_HOP_LENGTH}` | STFT hop length ($\approx 11.6\text{{ ms}}$), providing sub-16th note temporal resolution for onset detection. |
+    | `DRIFT_BPM_SPREAD_THRESHOLD` | `{DRIFT_BPM_SPREAD_THRESHOLD} \text{{ BPM}}` | $P_{{95}} - P_5$ tempo variance threshold above which a track is flagged for dynamic analysis. |
+    | `DRIFT_TRAINWRECK_PHASE_THRESHOLD` | `{DRIFT_TRAINWRECK_PHASE_THRESHOLD} \text{{ beats}}` | Maximum cumulative phase error allowed before a static grid audibly flams ($1/4$ beat phase shift). |
     """)
+    return
+
+@app.cell(hide_code=True)
+def render_part1_heading(mo, theory_dir):
+    mo.md((theory_dir / "part1_heading.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def render_part1_overview(mo, theory_dir):
+    mo.md((theory_dir / "part1_overview.md").read_text(encoding="utf-8"))
     return
 
 

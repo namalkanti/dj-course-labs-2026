@@ -17,6 +17,15 @@ def fig_to_image(fig: plt.Figure, dpi: int = 100) -> bytes:
     return buf.getvalue()
 
 
+def audio_to_bytes(audio: np.ndarray, fs: int) -> bytes:
+    """Serialize a 1D or 2D float NumPy array to 16-bit WAV bytes for browser playback."""
+    buf = io.BytesIO()
+    audio_int16 = np.clip(audio * 32767.0, -32768.0, 32767.0).astype(np.int16)
+    sf.write(buf, audio_int16, fs, format="WAV", subtype="PCM_16")
+    buf.seek(0)
+    return buf.getvalue()
+
+
 def parse_audio_upload(
     file_bytes: Union[bytes, bytearray, io.BytesIO],
     normalize: bool = True,

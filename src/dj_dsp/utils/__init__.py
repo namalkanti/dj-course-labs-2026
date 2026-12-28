@@ -17,7 +17,7 @@ from dj_dsp.utils.dsp import (
     normalize_peak,
     smooth_and_normalize_autocorr,
 )
-from dj_dsp.utils.lab import fig_to_image, parse_audio_upload
+from dj_dsp.utils.lab import audio_to_bytes, fig_to_image, parse_audio_upload
 
 __all__ = [
     "BAR_BEATS_FOUR_FOUR",
@@ -29,6 +29,7 @@ __all__ = [
     "bpm_to_lag_frames",
     "calculate_normalized_ratio_confidence",
     "classify_meter_from_autocorr",
+    "audio_to_bytes",
     "fig_to_image",
     "find_peak_in_lag_window",
     "frames_to_times",

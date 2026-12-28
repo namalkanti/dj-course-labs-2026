@@ -32,7 +32,7 @@ def init_marimo():
         log_compression,
     )
 
-    theory_dir = Path(__file__).resolve().parent / "theory"
+    theory_dir = Path(__file__).resolve().parent / "theory" / "dsp"
     DEFAULT_N_FFT = 2048
     DEFAULT_HOP_LENGTH = 512
     DEFAULT_MIN_BPM = 60.0
