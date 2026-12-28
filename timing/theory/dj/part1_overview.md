@@ -1,4 +1,4 @@
-In modern DJ software like Pioneer Rekordbox, importing a track presents a critical choice: **Normal (Static)** analysis vs. **Dynamic** analysis. Understanding this distinction is fundamental to avoiding trainwrecks during performance:
+When generating a beatgrid in modern DJ software like Pioneer Rekordbox, we face a critical choice: **Normal (Static)** analysis vs. **Dynamic** analysis. Understanding this distinction is fundamental to avoiding trainwrecks during performance:
 
 1. **The Steady World (DAW & Drum Machines)**:
    Modern electronic dance music (house, techno, drum & bass) is composed on digital audio workstations locked to a master digital clock. The BPM is strictly constant across the entire arrangement down to the microsecond. For these tracks, a **static grid** fits like a glove.
@@ -13,6 +13,6 @@ In modern DJ software like Pioneer Rekordbox, importing a track presents a criti
    - Master Sync attempts to force an accelerating track into a rigid box, causing an audible trainwreck.
 
 4. **The Catch with "Dynamic" Analysis**:
-   Why not run Dynamic analysis on every track? Dynamic mode tracks local periodicity frame-by-frame. In heavily syncopated tracks (polyrhythms, halftime drops, swing hats, or ambient breakdowns with no kicks), Dynamic analysis frequently mistakes syncopated offbeats for tempo fluctuations, warping an otherwise rock-solid grid into an unusable mess.
+   Why not run Dynamic analysis on every track? Dynamic mode tracks local periodicity frame-by-frame. In heavily syncopated tracks (polyrhythms, halftime drops, swing hats, or ambient breakdowns with no kicks), Dynamic analysis frequently mistakes syncopated offbeats for tempo fluctuations, warping an otherwise rock-solid grid into an unusable mess. Dynamic analysis on a static track can also cause tiny artificial drifts ($122.3 \to 122.7\text{ BPM}$) throughout the track. These are not meaningful but will break beatmatches.
 
 **The Goal of this Lab**: Use Librosa's onset envelopes and autocorrelation tempograms to visualize time-varying periodicity, quantify cumulative phase drift, and build an objective metric to decide when a track demands a Dynamic grid versus when a Normal grid should remain untouched.
