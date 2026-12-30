@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from dj_dsp.synth import (
-    generate_drum_loop,
     generate_syncopated_breakbeat,
     generate_synthetic_beat,
     generate_tempo_drift_beat,
@@ -34,6 +33,9 @@ SAMPLE_RATE = 44100
 HOP_LENGTH = 512
 TEMPO_TOLERANCE_BPM = 2.0
 BREAKBEAT_TOLERANCE_BPM = 3.0
+CROSS_BACKEND_TEMPO_TOLERANCE_BPM = 1.5
+FRAME_ALIGNMENT_TOLERANCE = 2
+MIN_DRIFT_INTERVALS_COUNT = 4
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +177,7 @@ def test_backend_cross_agreement(synthetic_house_audio):
     res_librosa = LIBROSA_BACKEND.estimate_tempo(env_librosa)
     res_naive = NAIVE_BACKEND.estimate_tempo(env_naive)
 
-    assert abs(res_librosa.bpm - res_naive.bpm) <= 1.5
+    assert abs(res_librosa.bpm - res_naive.bpm) <= CROSS_BACKEND_TEMPO_TOLERANCE_BPM
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +194,7 @@ def assert_envelope_structure_valid(
     assert np.all(onset_env.values >= 0.0), "Onset envelope values must be non-negative"
     assert len(onset_env.times) == len(onset_env.values)
     expected_frames = int(np.ceil(len(audio) / hop_length))
-    assert abs(len(onset_env.values) - expected_frames) <= 2
+    assert abs(len(onset_env.values) - expected_frames) <= FRAME_ALIGNMENT_TOLERANCE
 
 
 def assert_tempo_close(
@@ -234,7 +236,7 @@ def assert_beat_frames_valid(beat_frames: np.ndarray, total_frames: int) -> None
 
 def assert_beat_intervals_shorten(beat_frames: np.ndarray) -> None:
     diffs = np.diff(beat_frames)
-    assert len(diffs) >= 4, "Need at least 4 intervals to evaluate tempo drift"
+    assert len(diffs) >= MIN_DRIFT_INTERVALS_COUNT, "Need at least 4 intervals to evaluate tempo drift"
     midpoint = len(diffs) // 2
     early_mean_interval = float(np.mean(diffs[:midpoint]))
     late_mean_interval = float(np.mean(diffs[midpoint:]))
