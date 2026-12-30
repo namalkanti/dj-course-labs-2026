@@ -3,8 +3,9 @@
 import numpy as np
 import pytest
 
-from dj_dsp.timing_data import OnsetEnvelope, TempoResult
+from dj_dsp.timing_data import OnsetEnvelope, TempoCurve, TempoResult
 from dj_dsp.timing_plotting import (
+    prepare_audio_tempo_view,
     prepare_autocorrelation_overview,
     prepare_autocorrelation_plot,
     prepare_beat_alignment_demo,
@@ -13,6 +14,24 @@ from dj_dsp.timing_plotting import (
     prepare_spectrogram_plot,
     prepare_timing_dashboard,
 )
+
+
+def test_audio_tempo_view_prepares_sample_times_without_ground_truth():
+    """Estimated tempo alone is sufficient; optional reference data stays empty."""
+    audio = np.array([0.0, 0.5, -0.5, 0.25])
+    tempo = TempoCurve(
+        times=np.array([0.0, 0.5]),
+        bpm=np.array([120.0, 122.0]),
+        label="Estimated tempo",
+    )
+
+    view = prepare_audio_tempo_view(audio, fs=4, tempo=tempo)
+
+    np.testing.assert_allclose(view.audio_times, [0.0, 0.25, 0.5, 0.75])
+    np.testing.assert_array_equal(view.audio, audio)
+    assert view.tempo is tempo
+    assert view.reference_tempo is None
+    assert view.beat_comparisons == ()
 
 
 def test_spectrogram_plot_coordinates_and_frequency_crop():

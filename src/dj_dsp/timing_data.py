@@ -67,6 +67,18 @@ class TempoResult:
 
 
 @dataclass(frozen=True)
+class TempoCurve:
+    """Known or estimated tempo values sampled across time.
+
+    Arrays are shared and should be treated as read-only.
+    """
+
+    times: np.ndarray
+    bpm: np.ndarray
+    label: str
+
+
+@dataclass(frozen=True)
 class TemporalBeatAlignment:
     """Dynamic beat locations aligned across time via DP trellis tracking.
 

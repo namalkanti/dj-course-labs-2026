@@ -278,6 +278,26 @@ def test_tempo_drift_beat_varying_intervals():
     )
 
 
+def test_tempo_drift_beat_zero_drift_matches_fixed_grid():
+    """Equal start and end BPM produces ordinary fixed-interval beat onsets."""
+    fs = 44100
+    bpm = 120.0
+    duration_sec = 2.0
+    audio = generate_tempo_drift_beat(
+        start_bpm=bpm,
+        end_bpm=bpm,
+        duration_sec=duration_sec,
+        fs=fs,
+    )
+
+    beat_interval = 60.0 / bpm
+    expected_beat_times = [
+        beat_idx * beat_interval
+        for beat_idx in range(int(duration_sec / beat_interval))
+    ]
+    assert_transient_onsets_present_at(audio, fs, expected_beat_times, tolerance_ms=25.0)
+
+
 # ---------------------------------------------------------------------------
 # Domain-Specific Assertion Helpers
 # ---------------------------------------------------------------------------

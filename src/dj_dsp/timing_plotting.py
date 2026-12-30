@@ -7,7 +7,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from dj_dsp.timing_data import OnsetEnvelope, TempoResult
+from dj_dsp.timing_data import OnsetEnvelope, TempoCurve, TempoResult
 
 SPECTROGRAM_DIMENSIONS = 2
 SPECTROGRAM_MAX_FREQUENCY_HZ = 12000.0
@@ -26,6 +26,26 @@ MIN_DEMO_TIME_SAMPLES = 2
 
 
 @dataclass(frozen=True)
+class BeatGridComparison:
+    """Compare an audio beat position with a reference grid position."""
+
+    beat_number: int
+    audio_time: float
+    grid_time: float
+
+
+@dataclass(frozen=True)
+class AudioTempoView:
+    """Generic audio/tempo figure data; arrays are treated as read-only."""
+
+    audio_times: np.ndarray
+    audio: np.ndarray
+    tempo: TempoCurve
+    reference_tempo: TempoCurve | None = None
+    beat_comparisons: tuple[BeatGridComparison, ...] = ()
+
+
+@dataclass(frozen=True)
 class LogMagnitudeSpectrogram:
     """Display coordinates and log-scaled magnitude, with frequency-by-time values.
 
@@ -35,6 +55,51 @@ class LogMagnitudeSpectrogram:
     times: np.ndarray
     frequencies_hz: np.ndarray
     values: np.ndarray
+
+
+def prepare_audio_tempo_view(
+    audio: np.ndarray,
+    fs: int,
+    tempo: TempoCurve,
+    reference_tempo: TempoCurve | None = None,
+    beat_comparisons: tuple[BeatGridComparison, ...] = (),
+) -> AudioTempoView:
+    """Convert audio sample indices to display times and bundle optional overlays."""
+    if fs <= 0:
+        raise ValueError("sample rate must be positive")
+    return AudioTempoView(
+        audio_times=np.arange(len(audio)) / fs,
+        audio=audio,
+        tempo=tempo,
+        reference_tempo=reference_tempo,
+        beat_comparisons=beat_comparisons,
+    )
+
+
+def plot_audio_tempo(
+    view: AudioTempoView,
+    title: str = "Audio and tempo over time",
+) -> Figure:
+    """Render audio, tempo curves, and optional grid comparisons.
+
+    The caller owns the returned figure and must close it after use.
+    """
+    fig, (waveform_ax, tempo_ax) = plt.subplots(
+        2,
+        1,
+        figsize=(11, 6.5),
+        sharex=True,
+        gridspec_kw={"height_ratios": [1, 1.4]},
+        layout="constrained",
+    )
+    fig.suptitle(title, fontsize=16, fontweight="bold", ha="center")
+
+    _draw_audio_tempo_waveform(waveform_ax, view)
+    _draw_audio_tempo_curve(tempo_ax, view)
+    if len(view.audio_times) > 1:
+        waveform_ax.set_xlim(view.audio_times[0], view.audio_times[-1])
+
+    return fig
 
 
 def prepare_spectrogram_plot(
@@ -317,6 +382,104 @@ def plot_timing_dashboard(view: TimingDashboardView) -> Figure:
 
 
 # --- Helper Functions ---
+
+
+def _draw_audio_tempo_waveform(waveform_ax: Axes, view: AudioTempoView) -> None:
+    """Draw the waveform and optional audio-versus-grid beat comparisons."""
+    waveform_ax.plot(view.audio_times, view.audio, color="#64748B", linewidth=0.6)
+    waveform_ax.set(ylabel="Amplitude", title="Audio")
+    waveform_ax.margins(x=0)
+    waveform_ax.set_axisbelow(True)
+    waveform_ax.grid(axis="both", linestyle="--", alpha=0.35)
+
+    for index, comparison in enumerate(view.beat_comparisons):
+        _draw_beat_grid_comparison(waveform_ax, comparison, label_above=index % 2 == 1)
+
+
+def _draw_beat_grid_comparison(
+    waveform_ax: Axes,
+    comparison: BeatGridComparison,
+    label_above: bool,
+) -> None:
+    """Mark one audio beat, its grid position, and their timing gap."""
+    waveform_ax.axvline(
+        comparison.audio_time,
+        color="#C2410C",
+        linewidth=2.0,
+        linestyle="--",
+        alpha=0.9,
+    )
+    waveform_ax.axvline(
+        comparison.grid_time,
+        color="#6B7280",
+        linewidth=2.0,
+        linestyle="--",
+        alpha=0.9,
+    )
+
+    # Axis-fraction Y coordinates keep annotations stable for any audio amplitude.
+    transform = waveform_ax.get_xaxis_transform()
+    waveform_ax.annotate(
+        "",
+        xy=(comparison.audio_time, 0.65),
+        xytext=(comparison.grid_time, 0.65),
+        xycoords=transform,
+        textcoords=transform,
+        arrowprops={"arrowstyle": "<->", "color": "#252A31", "linewidth": 1.5},
+    )
+
+    gap_sec = comparison.grid_time - comparison.audio_time
+    if np.isclose(gap_sec, 0.0):
+        label = f"Beat {comparison.beat_number}: on grid"
+    else:
+        direction = "ahead of" if gap_sec > 0 else "behind"
+        label = (
+            f"Beat {comparison.beat_number}: {abs(gap_sec):.2f} s {direction}\n"
+            "the reference grid"
+        )
+    waveform_ax.text(
+        (comparison.audio_time + comparison.grid_time) / 2.0,
+        0.82 if label_above else 0.18,
+        label,
+        transform=transform,
+        ha="center",
+        va="center",
+        fontsize=10,
+        fontweight="bold",
+        bbox={
+            "boxstyle": "round,pad=0.35",
+            "facecolor": "white",
+            "edgecolor": "#DDE1E6",
+            "alpha": 0.92,
+        },
+        zorder=5,
+    )
+
+
+def _draw_audio_tempo_curve(tempo_ax: Axes, view: AudioTempoView) -> None:
+    """Draw the primary tempo curve and its optional reference trajectory."""
+    tempo_ax.plot(
+        view.tempo.times,
+        view.tempo.bpm,
+        color="#C2410C",
+        linewidth=2.5,
+        label=view.tempo.label,
+    )
+    if view.reference_tempo is not None:
+        tempo_ax.plot(
+            view.reference_tempo.times,
+            view.reference_tempo.bpm,
+            color="#2F855A",
+            linewidth=2.0,
+            linestyle="--",
+            label=view.reference_tempo.label,
+        )
+
+    tempo_ax.set(xlabel="Time (seconds)", ylabel="Tempo (BPM)", title="Tempo trajectory")
+    tempo_ax.set_axisbelow(True)
+    tempo_ax.grid(axis="both", linestyle="--", alpha=0.35)
+    tempo_ax.legend(fontsize=9)
+
 
 
 def _demo_penalty(intervals: np.ndarray) -> np.ndarray:
