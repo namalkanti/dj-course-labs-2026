@@ -8,14 +8,21 @@
 - Standalone Python project for digital signal processing (DSP) and music information retrieval (MIR) applied to DJ techniques.
 - Modeled after UC Berkeley EE123 lab format: mathematical formulations, from-scratch NumPy/SciPy algorithms, standard MIR comparisons (`librosa`), and reactive interactive inspection via [Marimo](https://marimo.io/).
 - Package: `dj_dsp` under `src/dj_dsp/`.
-- Lab directories:
+- Lab directories (starting from `timing/`, modules split into a bottom-up DSP engineering notebook `*_dsp_lab.py` and an applied visual/auditory DJ intuition notebook `*_dj_lab.py`, with static Markdown/LaTeX theory externalized under `theory/{dsp,dj}/*.md`):
   - `quality/` — Audio quality, codec analysis & transcode detection (`quality_lab.py`).
-  - `timing/` — Tempo, meter & phrase architecture (`timing_lab.py`).
-  - `eq/` — Crossovers, filterbanks, and 3-band isolators.
-  - `harmonics_transitions/` — Chromagrams, key classification, and transition gain/crossfader curves.
+  - `timing/` — Tempo, meter & phrase architecture (`timing_dsp_lab.py`, `timing_dj_lab.py`).
+  - `eq/` — Classical IIR prototypes, 3-band RBJ EQ vs. LR4 crossover isolators, and bipolar TPT SVF sweep filters (`eq_dsp_lab.py`, `eq_dj_lab.py`).
+  - `harmonics_transitions/` — CQT chromagrams, Viterbi HMM key tracking, critical-band timbre masking, and crossfader summing curves (`harmonics_dsp_lab.py`, `harmonics_dj_lab.py`).
+  - `fx/` — Circular delay-line buffers, Slip Roll, subdivision pitch risers, tempo-synced damped echo, and Schroeder reverb washout rescues (`fx_dsp_lab.py`, `fx_dj_lab.py`).
 
 ## Coding & DSP Principles
-- **Pure functional DSP core**: Core analysis functions in `src/dj_dsp/spectral.py` and `synth.py` must remain pure functions taking arrays/parameters and returning frozen dataclasses defined in `spectral_data.py`.
+- **Pure functional DSP core**: Core analysis and processing functions in `src/dj_dsp/` must remain pure functions taking arrays/parameters (and returning frozen dataclasses where structured multi-field bundles add clarity).
+- **Lab-First, Extract-Later Workflow (`Scratch -> Theory -> Notebook -> Library`)**:
+  - Do *not* over-design frozen dataclasses, protocols, or `src/dj_dsp/` library layers upfront before building a lab.
+  - Prototype math, edge cases, and plot layouts interactively in a throwaway `scratch.py` script first, author the standalone `theory/{dsp,dj}/*.md` narrative second, and wire reactive Marimo cells third.
+  - Extract proven, reusable pure functions into `src/dj_dsp/` + `tests/` *after* the DSP notebook works cleanly so the companion `*_dj_lab.py` can consume them without premature abstraction.
+- **Right-Sized Manual Math vs. `scipy`/`librosa`**:
+  - Avoid artificial "naive Python sample-loop vs. library" backends for commodity operations (e.g., use `scipy.signal.sosfilt`/`sosfreqz` for static IIR filtering and `librosa.cqt` for fast CQT transforms). Reserve from-scratch implementation strictly for high-insight domain math (e.g., RBJ biquad design, 3-way LR4 all-pass alignment, time-varying TPT SVF, Viterbi key trellises, and vectorized chunked delay/reverb networks).
 - **Top-Down Reading Order & Two-Phase Refactoring**:
   - Focus first on getting algorithms/actions working and verified with tests without premature abstraction.
   - Before declaring complete, refactor each module to the newspaper layout:
@@ -54,13 +61,17 @@
 ## Verification Commands
 Always run verification using `uv`:
 ```bash
-# Full unit test suite (29 tests)
+# Full unit test suite, linter, and type checker
 uv run pytest
+uv run ruff check src/ tests/
+uv run pyright
 
 # Check marimo syntax and DAG parsing
-uv run python -m py_compile quality/quality_lab.py timing/timing_lab.py
+uv run python -m py_compile quality/quality_lab.py timing/timing_dsp_lab.py timing/timing_dj_lab.py
+uv run marimo check quality/quality_lab.py timing/timing_dsp_lab.py timing/timing_dj_lab.py
 
 # Launch interactive labs
 uv run marimo edit quality/quality_lab.py
-uv run marimo edit timing/timing_lab.py
+uv run marimo edit timing/timing_dsp_lab.py
+uv run marimo edit timing/timing_dj_lab.py
 ```
