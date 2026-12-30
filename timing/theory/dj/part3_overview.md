@@ -1,19 +1,11 @@
 A conventional beat tracker often summarizes an entire track with **one BPM estimate**. That is useful when the tempo is stable, but a single number cannot represent a drummer who gradually speeds up.
 
-We now run a naive global beat tracker over the complete synthetic recording and construct a fixed grid from its estimated tempo $\hat{b}$. For beat index $k$, the grid time is
+We now run a naive global beat tracker over the complete synthetic recording and construct a fixed grid from its estimated tempo. Every dashed green line marks one target beat of that grid. The orange lines and offset boxes highlight actual drum onsets from the synthesis ground truth.
 
-$$t_k^{\mathrm{grid}} = k\,\frac{60}{\hat{b}}.$$
+Using known onset times isolates the failure of the static-grid **model** from errors in onset detection. Watch the spacing between the dashed grid and the drum transients:
 
-We compare those grid times with $t_k^{\mathrm{audio}}$, the known onset times produced during synthesis. Using ground truth here isolates the failure of the static-grid **model** from errors in onset detection.
+- At the beginning, the estimated grid pulls away from the original timing.
+- As the drummer accelerates, each small timing error accumulates into a visibly larger offset.
+- By the later beats, mixing another track against this grid could produce flamming or distinct double hits instead of aligned transients.
 
-The cumulative phase error, measured in beats, is
-
-$$e_k = \left(t_k^{\mathrm{grid}} - t_k^{\mathrm{audio}}\right)\frac{\hat{b}}{60}.$$
-
-- $e_k < 0$: the static grid is **early**.
-- $e_k > 0$: the static grid is **late**.
-- $e_k = 0$: the grid and audio coincide at that beat.
-
-We will inspect the estimated BPM, the phase-error trajectory, and the first point where $|e_k|$ exceeds **0.25 beats**. Beyond that threshold, two grids mixed together can produce audible flamming rather than a small timing correction.
-
-A global estimate near the track's average tempo does not solve the problem. It only changes where the grid crosses the audio: it may be early at one end and late at the other. The time-varying estimation needed to repair this failure is introduced in Part 4.
+A whole-track estimate may land near some representative tempo, but it cannot remain aligned everywhere. The useful observation here is the **growing offset grid**, not another abstract error curve. Part 4 introduces time-varying tempo estimation to address that failure.

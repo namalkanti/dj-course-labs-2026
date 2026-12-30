@@ -11,14 +11,18 @@ def init_marimo():
     from io import BytesIO
     from pathlib import Path
 
+    import librosa
     import marimo as mo
     import numpy as np
 
-    from dj_dsp.synth import generate_tempo_drift_beat
+    from dj_dsp.synth import generate_tempo_drift_beat, generate_transient_clicks
     from dj_dsp.timing_data import TempoCurve
+    from dj_dsp.timing_librosa import compute_tempogram
     from dj_dsp.timing_plotting import (
         BeatGridComparison,
+        plot_audio_grid,
         plot_audio_tempo,
+        plot_tempogram,
         prepare_audio_tempo_view,
     )
     from dj_dsp.utils.lab import audio_to_bytes, fig_to_image
@@ -32,6 +36,11 @@ def init_marimo():
     GROUND_TRUTH_SAMPLE_COUNT = 500
     REFERENCE_BEAT_NUMBER = 5
     COMPARISON_BEAT_NUMBER = 13
+    STATIC_COMPARISON_BEAT_NUMBER = 29
+    STATIC_BPM = 133.0
+    TEMPOGRAM_WINDOW_SEC = 4.0
+    STATIC_PLOT_MIN_BPM = 126.0
+    STATIC_PLOT_MAX_BPM = 140.0
     DRIFT_TRAINWRECK_PHASE_THRESHOLD = 0.25
     DRIFT_BPM_SPREAD_THRESHOLD = 0.8
 
@@ -49,13 +58,23 @@ def init_marimo():
         DRIFT_TRAINWRECK_PHASE_THRESHOLD,
         GROUND_TRUTH_SAMPLE_COUNT,
         REFERENCE_BEAT_NUMBER,
+        STATIC_BPM,
+        STATIC_COMPARISON_BEAT_NUMBER,
+        STATIC_PLOT_MAX_BPM,
+        STATIC_PLOT_MIN_BPM,
+        TEMPOGRAM_WINDOW_SEC,
         TempoCurve,
         audio_to_bytes,
+        compute_tempogram,
         fig_to_image,
         generate_tempo_drift_beat,
+        generate_transient_clicks,
+        librosa,
         mo,
         np,
+        plot_audio_grid,
         plot_audio_tempo,
+        plot_tempogram,
         prepare_audio_tempo_view,
         theory_dir,
     )
@@ -195,20 +214,28 @@ def part2_audio_fixture(
     # Integrating linearly changing beat frequency gives a quadratic beat-time equation.
     initial_beat_frequency = start_bpm / 60.0
     beat_acceleration = bpm_slope / 60.0
-    comparison_beat_index = COMPARISON_BEAT_NUMBER - 1
-    reference_grid_time = (REFERENCE_BEAT_NUMBER - 1) / initial_beat_frequency
-    comparison_grid_time = comparison_beat_index / initial_beat_frequency
+    total_beat_position = (
+        initial_beat_frequency * duration_sec
+        + 0.5 * beat_acceleration * duration_sec**2
+    )
+    beat_indices = np.arange(int(np.floor(total_beat_position)) + 1)
 
     if np.isclose(bpm_slope, 0.0):
-        comparison_audio_time = comparison_grid_time
+        actual_beat_times = beat_indices / initial_beat_frequency
     else:
-        comparison_audio_time = (
+        actual_beat_times = (
             -initial_beat_frequency
             + np.sqrt(
                 initial_beat_frequency**2
-                + 2.0 * beat_acceleration * comparison_beat_index
+                + 2.0 * beat_acceleration * beat_indices
             )
         ) / beat_acceleration
+
+    reference_grid_time = (REFERENCE_BEAT_NUMBER - 1) / initial_beat_frequency
+    comparison_beat_number = min(COMPARISON_BEAT_NUMBER, len(actual_beat_times))
+    comparison_beat_index = comparison_beat_number - 1
+    comparison_grid_time = comparison_beat_index / initial_beat_frequency
+    comparison_audio_time = actual_beat_times[comparison_beat_index]
 
     beat_comparisons = (
         BeatGridComparison(
@@ -217,12 +244,12 @@ def part2_audio_fixture(
             grid_time=reference_grid_time,
         ),
         BeatGridComparison(
-            beat_number=COMPARISON_BEAT_NUMBER,
+            beat_number=comparison_beat_number,
             audio_time=comparison_audio_time,
             grid_time=comparison_grid_time,
         ),
     )
-    return audio, audio_fs, beat_comparisons, ground_truth
+    return actual_beat_times, audio, audio_fs, beat_comparisons, ground_truth
 
 
 @app.cell(hide_code=True)
@@ -248,6 +275,230 @@ def part2_display(
     player = mo.audio(BytesIO(audio_to_bytes(audio, audio_fs)))
 
     mo.vstack([player, mo.image(fig_to_image(figure))])
+    return
+
+
+@app.cell(hide_code=True)
+def render_part3_heading(mo, theory_dir):
+    mo.md((theory_dir / "part3_heading.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def render_part3_overview(mo, theory_dir):
+    mo.md((theory_dir / "part3_overview.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def part3_static_grid(
+    BeatGridComparison,
+    REFERENCE_BEAT_NUMBER,
+    STATIC_COMPARISON_BEAT_NUMBER,
+    actual_beat_times,
+    audio,
+    audio_fs,
+    librosa,
+    np,
+):
+    estimated_bpm_values, _ = librosa.beat.beat_track(y=audio, sr=audio_fs)
+    estimated_bpm = float(np.atleast_1d(estimated_bpm_values)[0])
+
+    # Reindex the fixed grid against the same known onsets used in Part 2.
+    static_beat_indices = np.arange(len(actual_beat_times))
+    static_grid_times = static_beat_indices * 60.0 / estimated_bpm
+    late_beat_number = min(STATIC_COMPARISON_BEAT_NUMBER, len(actual_beat_times))
+    static_beat_comparisons = tuple(
+        BeatGridComparison(
+            beat_number=beat_number,
+            audio_time=float(actual_beat_times[beat_number - 1]),
+            grid_time=float(static_grid_times[beat_number - 1]),
+        )
+        for beat_number in (REFERENCE_BEAT_NUMBER, late_beat_number)
+    )
+    return estimated_bpm, static_beat_comparisons, static_grid_times
+
+
+@app.cell(hide_code=True)
+def part3_display(
+    audio,
+    audio_fs,
+    estimated_bpm,
+    fig_to_image,
+    mo,
+    plot_audio_grid,
+    static_beat_comparisons,
+    static_grid_times,
+):
+    grid_figure = plot_audio_grid(
+        audio,
+        fs=audio_fs,
+        grid_times=static_grid_times,
+        beat_comparisons=static_beat_comparisons,
+        title=f"A static {estimated_bpm:.1f} BPM grid drifts away from the audio",
+    )
+
+    mo.vstack(
+        [
+            mo.md(f"**Naive whole-track estimate:** {estimated_bpm:.2f} BPM"),
+            mo.image(fig_to_image(grid_figure)),
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Note how some parts of the beatgrid look accurate. Because music is periodic, even static analysis can look accurate if you only look at small parts(broken clock is right twice a day) which is why it's important to review the entire song. Beat 29 looks close to a marker but it the wrong one; we identify the correct one.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_heading(mo, theory_dir):
+    mo.md((theory_dir / "part4_heading.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_overview(mo, theory_dir):
+    mo.md((theory_dir / "part4_overview.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_drift_overview(mo, theory_dir):
+    mo.md((theory_dir / "part4_drift_overview.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def part4_drift_analysis(
+    DEFAULT_HOP_LENGTH,
+    TEMPOGRAM_WINDOW_SEC,
+    audio,
+    audio_fs,
+    compute_tempogram,
+):
+    drift_tempogram = compute_tempogram(
+        audio,
+        fs=audio_fs,
+        hop_length=DEFAULT_HOP_LENGTH,
+        window_sec=TEMPOGRAM_WINDOW_SEC,
+    )
+    return (drift_tempogram,)
+
+
+@app.cell(hide_code=True)
+def part4_drift_display(
+    drift_tempogram,
+    fig_to_image,
+    ground_truth,
+    mo,
+    np,
+    plot_tempogram,
+):
+    drift_ground_truth_on_frames = np.interp(
+        drift_tempogram.times,
+        ground_truth.times,
+        ground_truth.bpm,
+    )
+    drift_mae = np.mean(np.abs(drift_tempogram.ridge.bpm - drift_ground_truth_on_frames))
+    drift_tempogram_figure = plot_tempogram(
+        drift_tempogram,
+        reference_tempo=ground_truth,
+        title="Systematic drift: the ridge follows the acceleration",
+    )
+
+    mo.vstack(
+        [
+            mo.md(f"**Ridge mean absolute error:** {drift_mae:.2f} BPM"),
+            mo.image(fig_to_image(drift_tempogram_figure)),
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def render_part4_static_overview(mo, theory_dir):
+    mo.md((theory_dir / "part4_static_overview.md").read_text(encoding="utf-8"))
+    return
+
+
+@app.cell(hide_code=True)
+def part4_static_analysis(
+    DEFAULT_HOP_LENGTH,
+    STATIC_BPM,
+    TEMPOGRAM_WINDOW_SEC,
+    TempoCurve,
+    audio_fs,
+    compute_tempogram,
+    duration_control,
+    generate_transient_clicks,
+    np,
+):
+    static_duration_sec = float(duration_control.value)
+    static_beat_times = np.arange(0.0, static_duration_sec, 60.0 / STATIC_BPM)
+    static_audio = generate_transient_clicks(
+        duration_sec=static_duration_sec,
+        click_times_sec=tuple(static_beat_times),
+        fs=audio_fs,
+    )
+    static_tempogram = compute_tempogram(
+        static_audio,
+        fs=audio_fs,
+        hop_length=DEFAULT_HOP_LENGTH,
+        window_sec=TEMPOGRAM_WINDOW_SEC,
+    )
+    static_reference = TempoCurve(
+        times=static_tempogram.times,
+        bpm=np.full_like(static_tempogram.times, STATIC_BPM),
+        label="Static 133 BPM reference",
+    )
+    return static_audio, static_reference, static_tempogram
+
+
+@app.cell(hide_code=True)
+def part4_static_display(
+    BytesIO,
+    STATIC_PLOT_MAX_BPM,
+    STATIC_PLOT_MIN_BPM,
+    audio_fs,
+    audio_to_bytes,
+    fig_to_image,
+    mo,
+    np,
+    plot_tempogram,
+    static_audio,
+    static_reference,
+    static_tempogram,
+):
+    static_tempogram_figure = plot_tempogram(
+        static_tempogram,
+        reference_tempo=static_reference,
+        title="Perfect static 133 BPM onsets, imperfect analysis ridge",
+        tempo_limits=(STATIC_PLOT_MIN_BPM, STATIC_PLOT_MAX_BPM),
+    )
+    static_player = mo.audio(BytesIO(audio_to_bytes(static_audio, audio_fs)))
+    static_ridge_std = np.std(static_tempogram.ridge.bpm)
+
+    mo.vstack(
+        [
+            static_player,
+            mo.md(
+                f"**Analysis-ridge standard deviation:** {static_ridge_std:.3f} BPM "
+                "(the onsets themselves are exactly static)"
+            ),
+            mo.image(fig_to_image(static_tempogram_figure)),
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def render_part5_summary(mo, theory_dir):
+    mo.md((theory_dir / "part5_summary.md").read_text(encoding="utf-8"))
     return
 
 

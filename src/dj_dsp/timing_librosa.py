@@ -10,6 +10,8 @@ import numpy as np
 from dj_dsp.timing_data import (
     MeterResult,
     OnsetEnvelope,
+    TempoCurve,
+    TempogramResult,
     TemporalBeatAlignment,
     TempoResult,
     TimingBackend,
@@ -22,6 +24,9 @@ from dj_dsp.utils import (
 DEFAULT_HOP_LENGTH = 512
 DEFAULT_MIN_BPM = 60.0
 DEFAULT_MAX_BPM = 200.0
+DEFAULT_TEMPOGRAM_WINDOW_SEC = 4.0
+DEFAULT_TEMPOGRAM_RANGE = (80.0, 180.0)
+MIN_INTERPOLATION_BINS = 3
 
 # Meter Discrimination Constants
 MIN_BEAT_INTERVALS_FOR_TEMPO = 2
@@ -74,6 +79,50 @@ def estimate_tempo(
     beat_interval_frames = bpm_to_lag_frames(bpm, onset_env.fs, onset_env.hop_length)
 
     return TempoResult(bpm=bpm, beat_interval_frames=beat_interval_frames)
+
+
+def compute_tempogram(
+    audio: np.ndarray,
+    fs: int,
+    hop_length: int = DEFAULT_HOP_LENGTH,
+    window_sec: float = DEFAULT_TEMPOGRAM_WINDOW_SEC,
+    tempo_range: tuple[float, float] = DEFAULT_TEMPOGRAM_RANGE,
+) -> TempogramResult:
+    """Compute local onset periodicity and a sub-bin interpolated tempo ridge."""
+    onset_env = compute_onset_envelope(audio, fs, hop_length)
+    window_length = round(window_sec * onset_env.frame_rate)
+    if window_length < MIN_INTERPOLATION_BINS:
+        raise ValueError("tempogram window must span at least three onset frames")
+
+    tempogram = librosa.feature.tempogram(
+        onset_envelope=onset_env.values,
+        sr=fs,
+        hop_length=hop_length,
+        win_length=window_length,
+    )
+    times = librosa.times_like(tempogram, sr=fs, hop_length=hop_length)
+    tempo_bins = librosa.tempo_frequencies(
+        tempogram.shape[0],
+        sr=fs,
+        hop_length=hop_length,
+    )
+    min_bpm, max_bpm = tempo_range
+    tempo_mask = (tempo_bins >= min_bpm) & (tempo_bins <= max_bpm)
+    visible_bins = tempo_bins[tempo_mask]
+    visible_strength = tempogram[tempo_mask, :]
+    ridge_bpm = _interpolate_tempo_ridge(
+        visible_bins,
+        visible_strength,
+        fs=fs,
+        hop_length=hop_length,
+    )
+
+    return TempogramResult(
+        times=times,
+        tempo_bins=visible_bins,
+        strength=visible_strength,
+        ridge=TempoCurve(times=times, bpm=ridge_bpm, label="Local tempo ridge"),
+    )
 
 
 def align_beats(
@@ -135,6 +184,28 @@ LIBROSA_BACKEND = TimingBackend(
 # ---------------------------------------------------------------------------
 # Helper Functions
 # ---------------------------------------------------------------------------
+
+
+def _interpolate_tempo_ridge(
+    tempo_bins: np.ndarray,
+    tempogram: np.ndarray,
+    fs: int,
+    hop_length: int,
+) -> np.ndarray:
+    """Parabolically interpolate the strongest autocorrelation lag per frame."""
+    lag_values = 60.0 * fs / (hop_length * tempo_bins)
+    ridge = []
+    for local_strength in tempogram.T:
+        peak_index = int(np.argmax(local_strength))
+        refined_lag = lag_values[peak_index]
+        if 0 < peak_index < len(local_strength) - 1:
+            left, center, right = local_strength[peak_index - 1 : peak_index + 2]
+            denominator = left - 2.0 * center + right
+            if not np.isclose(denominator, 0.0):
+                refined_lag += 0.5 * (left - right) / denominator
+        ridge.append(60.0 * fs / (hop_length * refined_lag))
+
+    return np.asarray(ridge)
 
 
 def _derive_effective_bpm(beat_times: np.ndarray, fallback_bpm: float) -> float:

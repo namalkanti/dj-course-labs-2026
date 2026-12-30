@@ -79,6 +79,19 @@ class TempoCurve:
 
 
 @dataclass(frozen=True)
+class TempogramResult:
+    """Local periodicity strength and its interpolated tempo ridge.
+
+    Arrays are shared and should be treated as read-only.
+    """
+
+    times: np.ndarray
+    tempo_bins: np.ndarray
+    strength: np.ndarray
+    ridge: TempoCurve
+
+
+@dataclass(frozen=True)
 class TemporalBeatAlignment:
     """Dynamic beat locations aligned across time via DP trellis tracking.
 

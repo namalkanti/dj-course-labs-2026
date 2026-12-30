@@ -7,7 +7,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from dj_dsp.timing_data import OnsetEnvelope, TempoCurve, TempoResult
+from dj_dsp.timing_data import OnsetEnvelope, TempoCurve, TempogramResult, TempoResult
 
 SPECTROGRAM_DIMENSIONS = 2
 SPECTROGRAM_MAX_FREQUENCY_HZ = 12000.0
@@ -99,6 +99,101 @@ def plot_audio_tempo(
     if len(view.audio_times) > 1:
         waveform_ax.set_xlim(view.audio_times[0], view.audio_times[-1])
 
+    return fig
+
+
+def plot_audio_grid(
+    audio: np.ndarray,
+    fs: int,
+    grid_times: np.ndarray,
+    beat_comparisons: tuple[BeatGridComparison, ...] = (),
+    title: str = "Beat grid alignment",
+) -> Figure:
+    """Render audio against every target beat of an arbitrary timing grid."""
+    if fs <= 0:
+        raise ValueError("sample rate must be positive")
+
+    duration_sec = len(audio) / fs
+    audio_times = np.arange(len(audio)) / fs
+    visible_grid_times = np.asarray(grid_times)
+    visible_grid_times = visible_grid_times[
+        (visible_grid_times >= 0.0) & (visible_grid_times <= duration_sec)
+    ]
+
+    fig, waveform_ax = plt.subplots(figsize=(13, 4.8), layout="constrained")
+    waveform_ax.plot(audio_times, audio, color="#64748B", linewidth=0.6)
+    for index, grid_time in enumerate(visible_grid_times):
+        waveform_ax.axvline(
+            grid_time,
+            color="#2F855A",
+            linewidth=1.2,
+            linestyle="--",
+            alpha=0.55,
+            label="Static grid" if index == 0 else None,
+        )
+
+    for index, comparison in enumerate(beat_comparisons):
+        _draw_beat_grid_comparison(waveform_ax, comparison, label_above=index % 2 == 1)
+
+    waveform_ax.set(
+        xlabel="Time (seconds)",
+        ylabel="Amplitude",
+        title=title,
+    )
+    if len(audio_times) > 1:
+        waveform_ax.set_xlim(audio_times[0], duration_sec)
+    waveform_ax.grid(axis="y", linestyle="--", alpha=0.25)
+    if len(visible_grid_times):
+        waveform_ax.legend(loc="lower right")
+
+    return fig
+
+
+def plot_tempogram(
+    result: TempogramResult,
+    reference_tempo: TempoCurve | None = None,
+    title: str = "Local tempogram",
+    tempo_limits: tuple[float, float] | None = None,
+) -> Figure:
+    """Render local periodicity strength, its ridge, and optional ground truth."""
+    fig, tempogram_ax = plt.subplots(figsize=(13, 6), layout="constrained")
+    heatmap = tempogram_ax.pcolormesh(
+        result.times,
+        result.tempo_bins,
+        result.strength,
+        shading="auto",
+        cmap="magma",
+        vmin=0.0,
+    )
+    tempogram_ax.plot(
+        result.ridge.times,
+        result.ridge.bpm,
+        color="white",
+        linewidth=1.8,
+        linestyle="--",
+        label=result.ridge.label,
+    )
+    if reference_tempo is not None:
+        tempogram_ax.plot(
+            reference_tempo.times,
+            reference_tempo.bpm,
+            color="#67E8F9",
+            linewidth=2.5,
+            label=reference_tempo.label,
+        )
+
+    if tempo_limits is None:
+        tempo_limits = (float(np.min(result.tempo_bins)), float(np.max(result.tempo_bins)))
+    tempogram_ax.set(
+        ylim=tempo_limits,
+        xlabel="Time (seconds)",
+        ylabel="Candidate tempo (BPM)",
+        title=title,
+    )
+    if len(result.times) > 1:
+        tempogram_ax.set_xlim(result.times[0], result.times[-1])
+    tempogram_ax.legend(loc="upper left")
+    fig.colorbar(heatmap, ax=tempogram_ax, label="Local periodicity strength")
     return fig
 
 
